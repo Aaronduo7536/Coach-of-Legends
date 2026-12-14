@@ -1,0 +1,352 @@
+Rift performance model: variable design
+Dec 13, 2026 · @Aaron Duong
+TL;DR
+Measure almost everything at a fixed clock time (10 and 14 min) from the timeline, train "what wins" on all 10 players, and use your own ~125 games only to place you on those distributions.
+• Pool, but count matches, not rows. All 10 players gives ~1,250 rows, but the win label is shared within a team. Effective sample is ~125 matches. Per role you get 250 rows (one per side), so always split folds by matchId.
+• Time-window beats end-of-game. End totals (kills, damage, gold, KDA) are mostly results of winning. Snapshots at 14:00 are taken before most games are decided, so they are far less contaminated.
+• Diff vs lane opponent, not raw. Raw CS or gold mixes your play with the matchup and game pace. The diff against the same-position enemy is the cleaner signal.
+• Three tiers: A = behaviours you control, B = early game state (partly skill, partly matchup), C = outcomes. Only A and B go in predictive models; C is descriptive only.
+• Expect one dominant predictor. Lane lead at 14 will likely carry most of the signal (studies report roughly 73% accuracy at 15 min with full team data). The real question is which A-tier habits move lane lead and avoid throws.
+• De-bias duels with an expected-win model. Fit duel win ~ level diff + gold diff on every duel in the pool, then report your wins above expected. Raw duel win rate mostly measures who was ahead.
+• 2026 patch matters. Plates no longer expire and now sit on inner turrets too, Feats and Atakhan are gone, and top/mid/ADC have role quests. Several old "early game" stats changed meaning.
+• Archetypes are percentile bands with intervals. A label only shows when its 80% interval sits clearly above or below the pooled median for your role.
+Ground rules
+Every variable below is tagged with a tier, and the model only ever sees tiers A and B.
+Tiers
+Tier
+Meaning
+Examples
+In predictive model?
+A: input
+A behaviour you choose, measured before the game is decided
+Control wards bought, deaths before 14, deaths in enemy territory, CS at 10, champion comfort
+Yes
+B: early state
+Game state at a fixed early time; mixes your skill with matchup and jungle help
+Gold and XP diff at 14, plates by 14, shrunk duel score
+Yes, but treat as a mediator, not a lever
+C: outcome
+Totals and shares at game end; driven by who won
+Kills, KDA, damage share, gold/min, KP, turret damage, time dead
+No. Descriptive dashboard only
+Pooled design
+1.  Unit: one row per player per game, keyed by (matchId, participantId), with your own puuid flagged.
+2.  Per-role tables: filter on teamPosition. Each match gives 2 rows per role (one per side) with opposite win labels, so effective n per role is about 125.
+3.  Folds: GroupKFold on matchId, always. Random row splits leak the answer, because the mirror row of the same match lands in the other fold.
+4.  Controls, not predictors: side (teamId 100/200) and queue (420 vs 440). Never game duration; short games are mostly stomps.
+5.  Anonymity: other players only ever appear as role distributions (percentiles), never by name or puuid in the dashboard.
+6.  Bias to know: the pool is your MMR band and includes your teammates. That is fine for "what wins at my elo", not for universal claims.
+Hygiene before any stat
+• Drop remakes: gameDuration under 300 s or gameEndedInEarlySurrender true.
+• Drop rows where teamPosition is empty or not one of TOP, JUNGLE, MIDDLE, BOTTOM, UTILITY; no lane opponent means no diffs.
+• Challenges missing stays NULL. Never fill with 0. Count missing per field; drop any field missing in more than 10% of games.
+• Store gameVersion; add a patch column so a mid-sample patch can be checked as a covariate.
+2026 changes that change what variables mean
+• Plates: they no longer fall off at a fixed time, and inner and inhibitor turrets now carry them too (esports.net). Total turretPlatesTaken is now partly a late-game siege stat. Use plates before 14:00 from timeline events instead.
+• Feats of Strength and Atakhan are removed; first blood gives 100 gold and first turret 300 again (Riot). Skip any Feats or Atakhan fields.
+• Role quests for top, mid and ADC progress through CS, fighting, lane towers and objectives (Riot). Top's reward includes a free or upgraded Teleport, bonus XP and a higher level cap. XP diff matters more for top than in past seasons.
+• Faelights boost ward vision at preset spots (Riot), so vision score is not comparable to pre-2026 numbers.
+• Baron spawns at 20:00 again, and all epic monsters now scale with champion level rather than game time.
+Ranked shortlist (22 variables)
+Ranked by expected predictive value × how much it says about your choices × how stable it is at ~125 games. "opp" = the enemy with the same teamPosition; "f[t]" = the timeline participantFrame at minute t. Challenge names are the expected Riot keys, so check each one against riot_fields_real.py before use.
+#
+Variable
+Formula
+Source
+Tier
+Why it matters
+1
+gold_diff_14
+f[14].totalGold(me) − f[14].totalGold(opp)
+timeline frames
+B
+Single strongest early predictor; the summary of your lane
+2
+xp_diff_14
+f[14].xp(me) − f[14].xp(opp)
+timeline frames
+B
+Level leads decide duels; extra weight for top in 2026 (level-cap quest)
+3
+early_deaths_14
+count of CHAMPION_KILL with victimId = me and timestamp < 840,000 ms
+timeline events
+A
+The most coachable lane-phase habit; each death costs gold, XP and waves
+4
+cs_10
+f[10].minionsKilled + f[10].jungleMinionsKilled
+timeline frames
+A
+Pure farming execution, less matchup-dependent than gold diff
+5
+cs_diff_10
+cs_10(me) − cs_10(opp)
+timeline frames
+B
+Lane control; earlier and cleaner than gold diff
+6
+gank_deaths_14
+deaths before 14:00 where killer + assists hold ≥ 2 enemies or include the enemy jungler
+timeline events
+A
+Separates lost-the-duel from got-caught (map awareness)
+7
+deaths_enemy_side
+share of all deaths whose event position is in the enemy half of the map
+timeline events
+A
+Overextension and risk, independent of game length
+8
+objective_costing_deaths
+my deaths followed by an enemy ELITE_MONSTER_KILL or BUILDING_KILL within 60 s
+timeline events
+A
+The classic throw; direct line to lost games
+9
+deaths_while_ahead
+deaths where gold_diff vs opp at the prior frame > +1,000
+frames + events
+A
+Lead conversion; tells you if you give back what you win
+10
+duel_score_shrunk
+duel wins above expected, shrunk toward the role mean (Derived stats)
+derived duels table
+B
+Your real mechanics edge after removing level and gold advantage
+11
+duels_per_game
+strict duels (won + lost) per game
+derived duels table
+A
+Aggression volume; pairs with #10 to show style
+12
+control_wards
+visionWardsBoughtInGame
+participants
+A
+Pure decision; cheap and almost always under-bought
+13
+vision_per_min
+challenges.visionScorePerMinute
+challenges
+A
+Map information; normalised for game length
+14
+plates_14
+TURRET_PLATE_DESTROYED events before 14:00 where killerId = me
+timeline events
+B
+Lane pressure converted into gold; 2026-safe version of turretPlatesTaken
+15
+obj_presence
+share of my team's dragons, grubs, heralds and barons where I am killer, assister, or within 3,000 units at the nearest frame
+events + frames
+A
+Shows up for fights that matter
+16
+offlane_takedowns_14
+kills or assists before 14:00 outside my own lane zone (roams, TP plays)
+timeline events
+A
+Map play; top TP and mid roams
+17
+champ_comfort
+my games on this champion before this match (within the dataset)
+participants
+A
+Champion experience is one of the strongest known pre-game predictors
+18
+first_back_time
+timestamp of first ITEM_PURCHASED after 90 s
+timeline events
+A
+Back timing and gold-spend discipline
+19
+dmg_per_gold
+totalDamageDealtToChampions / goldEarned
+participants
+C
+Resource efficiency; descriptive, less inflated by stomps than raw damage
+20
+kill_participation
+challenges.killParticipation
+challenges
+C
+Team involvement; outcome-tinted, dashboard only
+21
+damage_taken_share
+challenges.damageTakenOnTeamPercentage
+challenges
+C
+Frontline role for tanks and fighters; champion-dependent
+22
+lane_lead_sd
+SD of gold_diff_14 across your last 20 games
+derived
+—
+Consistency. Not a model feature; a profile stat
+Rank 1–2 are combined in the model as lane_lead_14 = z(gold_diff_14) + z(xp_diff_14) to avoid a collinear pair; show them separately on the dashboard.
+Role-specific model sets
+Each role gets 6–8 model features (tiers A and B only), plus side and queue as controls. Numbers refer to the shortlist; new role-only variables are defined in the row.
+Role
+Model features (6–8)
+Role-only definitions
+Dashboard only (C)
+Top (your main)
+lane_lead_14 (#1+2), early_deaths_14 (#3), cs_10 (#4), gank_deaths_14 (#6), duel_score_shrunk (#10), plates_14 (#14), tp_impact_14, objective_costing_deaths (#8)
+tp_impact_14 = takedowns before 14:00 outside top lane zone (TP plays and roams); summoner TP casts from summoner1Casts or summoner2Casts
+damage_taken_share, damageDealtToBuildings per min (split-push), solo kills
+Jungle
+jg_gold_diff_14, jg_cs_10, early_takedowns_14, counter_jungle, obj_share, early_deaths_14, vision_per_min
+jg_cs_10 = challenges.jungleCsBefore10Minutes (or f[10].jungleMinionsKilled); early_takedowns_14 = kills + assists before 14:00; counter_jungle = totalEnemyJungleMinionsKilled + scuttleCrabKills; obj_share = my team's dragons, grubs and heralds before 20:00 ÷ all taken by both teams
+epicMonsterSteals, KP
+Mid
+lane_lead_14, cs_10, early_deaths_14, roam_takedowns_14, plates_14, obj_presence, control_wards
+roam_takedowns_14 = takedowns before 14:00 in top or bot lane zones
+damage share, skillshot stats per champion
+ADC
+bot_lead_14, cs_10, early_deaths_14, late_deaths, deaths_enemy_side, obj_presence
+bot_lead_14 = (ADC + support gold at f[14]) − (enemy ADC + support), since bot is a 2v2; late_deaths = deaths after 20:00 per 10 min alive in that window
+damage share, dmg_per_gold
+Support
+bot_lead_14, vision_per_min, control_wards, ward_takedowns, early_takedowns_14, obj_presence, objective_costing_deaths
+ward_takedowns = challenges.wardTakedowns; support deaths are not penalised as such, since a good support often dies for the carry
+effectiveHealAndShielding, enemyChampionImmobilizations, completeSupportQuestInTime
+Lane zones for the off-lane variables are rough polygons on the 0–~14,800 unit map: top lane = x < 2,500 or y > 12,300; bot lane = x > 12,300 or y < 2,500; mid = a band of about 1,800 units around the line y = x. Draw your own deaths and kills on a map once to check the cut-offs before trusting them.
+Derived stats to compute from timelines
+Ten derived tables cover everything the raw fields can't; build the lane-opponent map first, because most of the others join on it.
+1.  lane_opponent (matchId, participantId, opp_participantId): same teamPosition, other teamId. Rows with no match stay NULL.
+2.  frame_snapshots at t = 10 and 14: totalGold, xp, level, minionsKilled, jungleMinionsKilled, position for each participant, plus diffs vs opp. Frame index = minute; confirm frame[14].timestamp is near 840,000 ms.
+3.  deaths_classified: one row per CHAMPION_KILL where you are the victim, with columns minute, n_enemies (killer + assists), jungler_involved, zone (own half / enemy half / enemy jungle / river), gold_diff_prev_frame, team_gold_diff_prev_frame, and objective_lost_60s. Feeds #3, #6, #7, #8 and #9.
+4.  duels_v2 (upgrade of your planned table; see below).
+5.  objective_presence: for each ELITE_MONSTER_KILL by your team, whether you are killer, assister, or within 3,000 units of the pit at the nearest frame. Approximate pit centres: dragon (9,866, 4,414), baron (5,007, 10,471); check them against your own position data.
+6.  offlane_takedowns: kills and assists before 14:00 whose event position is outside your lane zone.
+7.  first_back: first ITEM_PURCHASED after 90 s, with gold spent in that 30 s window.
+8.  champ_comfort: running count of your prior games on the champion, ordered by gameStartTimestamp.
+9.  team_gold_curve: per frame, the sum of team totalGold, the diff, and per game the max lead, max deficit and the minute of each. Gives a descriptive throw flag (lost after leading by ≥ 3,000) and comeback flag.
+10.  fights: cluster CHAMPION_KILL events within 15 s and 2,500 units of each other. Size ≥ 3 deaths = teamfight, 2 = skirmish. Feeds fight participation for the archetypes.
+duels_v2
+Keep both of your versions and add four things.
+• Turret flag: mark kills where victimDamageReceived contains a TOWER source. Tower-assisted kills are not clean duels, so exclude them from strict duels but count them separately (dives).
+• Context at the prior frame: level_diff, gold_diff, zone and minute. Frames carry no HP, so health at the start of the fight stays unknown.
+• Expected-win model, trained on the pool: every strict duel by all 10 players across your matches (likely several hundred) fits a logistic model. Your score is wins above expected.
+• Shrinkage for display: pull your rate toward the pooled role rate until n is large.
+P(\text{win}) = \sigma(\beta_0 + \beta_1\,\Delta\text{level} + \beta_2\,\Delta\text{gold}/1000)
+\\[6pt]
+\text{duel\_score} = \frac{\sum_i (y_i - \hat p_i)}{n}
+\\[6pt]
+\text{duel\_rate\_shrunk} = \frac{\text{wins} + k\,p_0}{n + k}, \quad k = 10,\; p_0 = \text{pooled role rate}
+Show the Wilson 95% interval as you planned, but only print a rate when n ≥ 15 strict duels; below that, show counts. Escapes stay invisible; challenges.survivedSingleDigitHpCount is the only partial proxy, and it is too sparse to model.
+Drop list: noisy, redundant or contaminated
+At ~125 games these add noise or leak the outcome, so keep them off the model; most can still live on the dashboard.
+Variable
+Problem
+What to use instead
+kills, deaths, assists, KDA (totals)
+Outcome; KDA explodes when deaths = 0
+early_deaths_14, deaths_classified
+totalDamageDealtToChampions, goldEarned, total CS
+Scale with game length and with winning
+Frame snapshots at 10/14, dmg_per_gold
+goldPerMinute, damagePerMinute, teamDamagePercentage
+Outcome-driven; winners farm and fight more
+Dashboard only
+maxCsAdvantageOnLaneOpponent, maxLevelLeadLaneOpponent
+Max over the whole game; captures late stomps
+cs_diff_10, xp_diff_14
+laningPhaseGoldExpAdvantage, earlyLaningPhaseGoldExpAdvantage
+Binary flags of what your own continuous diffs already measure
+gold_diff_14, xp_diff_14
+turretPlatesTaken (game total)
+Plates now last all game, so it is partly a siege stat
+plates_14
+skillshotsHit, skillshotsDodged
+Champion-dependent counts that grow with game length
+Per-champion view only, ≥ 10 games
+epicMonsterSteals, buffsStolen, outnumberedKills
+Too rare; most games are 0
+Show counts only
+largestKillingSpree, multikills, killingSprees
+Outcome, heavy-tailed
+Drop
+timeCCingOthers, totalHeal, damageSelfMitigated
+Set mostly by champion kit
+Descriptive within champion
+damageDealtToBuildings, damageDealtToObjectives
+Winners siege more
+Dashboard (top split-push view)
+wardsPlaced next to vision score
+Redundant with visionScorePerMinute (expect ρ > 0.7)
+Keep vision_per_min + control_wards
+gameDuration as a feature
+Leaks the result
+Control only through per-minute rates
+Any Feats of Strength or Atakhan field
+Removed in 2026
+Drop
+Minimum sample sizes
+• Any split shown with a win rate: ≥ 20 games; otherwise show counts with a grey "too few" tag.
+• Per-champion stats: ≥ 10 games. Per-matchup stats: don't build them at this sample; nearly every matchup has fewer than 5 games.
+• Strict duel rate: ≥ 15 duels, and duel splits by phase or level advantage: ≥ 15 per bucket. Expect only the pooled split (all players) to clear that for phase × level-diff.
+• Model features: at most 1 per ~15 effective matches, so 6–8 per role is already the ceiling.
+Validation plan
+Run these eight steps per role on the pooled table, then a ninth on your own rows. A variable earns a coaching claim only if it survives steps 2, 5 and 6.
+1.  Baseline. Fit logistic regression on lane_lead_14 alone, plus side and queue. Record cross-validated AUC, log loss and Brier score. Every later model must beat this one, not a coin flip.
+2.  Effect sizes, one variable at a time. For each feature: Cohen's d (wins vs losses), point-biserial r, and single-feature AUC. Get 95% CIs by bootstrapping matches (1,000 resamples; resample matchIds, not rows). Flag |d| ≥ 0.3 as worth modelling.
+3.  Correlation check. Spearman matrix over all candidates. For any pair with |ρ| > 0.7, keep the more controllable one or merge them into a z-score composite. Then check VIF < 5 on the final set.
+4.  Regularised model. Standardise features, fit L1 logistic regression (or elastic net with l1_ratio around 0.5 if L1 jumps between correlated features). Tune C with an inner GroupKFold; report the outer 5-fold GroupKFold, repeated 10 times with different seeds.
+5.  Bootstrap stability. Refit the tuned model on 500 match-level bootstrap samples. Keep a feature only if it is selected in ≥ 70% of fits and its sign agrees in ≥ 90%.
+6.  Permutation null. Shuffle the win label at the match level (flip whole matches) 200 times and refit. The real AUC must sit above the 95th percentile of the null.
+7.  Calibration. Reliability plot in 5 bins of predicted win probability. At this n, a curve near the diagonal matters more than extra AUC.
+8.  Time check. Train on the oldest 70% of matches, test on the newest 30%. A big drop means patch drift or your own improvement; both are worth knowing.
+9.  Your layer. For each surviving A or B feature, compute your mean, your percentile in the pooled role distribution, and a bootstrap CI over your games. Coaching priority = |standardised coefficient| × your gap below the pooled mean, in SD units. Report the top three only.
+Expectation to set now: lane_lead_14 will probably reach an AUC around 0.65–0.70 per role by itself, and the A-tier habits will add a few points at most. The more useful model is a second one: lane_lead_14 as the outcome, with A-tier habits as inputs. That answers which habits create leads, and a separate look at deaths_while_ahead and objective_costing_deaths answers which habits throw them.
+Phrase every result as descriptive: "in games where X, you won Y% (CI)" or "players at this elo who do X tend to win more", never "do X to win".
+Player profile and archetype scores
+Each archetype score is your average percentile, within your role's pooled distribution, across 2–4 features; five of the seven can be derived from the data, and two are only partly derivable.
+How to score
+1.  For each feature, convert each of your games to a percentile against the pooled same-role games (other players only).
+2.  Archetype score = mean of those percentiles over your games, with an 80% bootstrap interval over your games.
+3.  Show the label only if the whole interval sits above the 60th percentile ("leans X") or below the 40th ("rarely X"). Otherwise show "not distinguishable from typical". With ~100 top games, expect two or three labels at most.
+4.  Show per-archetype n, and recompute on a rolling 30-game window to show drift.
+Archetype
+Features
+Derivable?
+Early-game bully
+lane_lead_14, cs_diff_10, plates_14, duels_per_game before 14
+Yes
+Aggressive duelist
+duels_per_game, duel_score_shrunk, soloKills per game
+Yes; duel_score needs ≥ 15 duels
+High-risk, high-variance
+deaths_enemy_side, deaths_while_ahead, lane_lead_sd
+Yes
+Vision and utility
+vision_per_min, control_wards, ward_takedowns
+Yes
+Teamfight fighter
+share of my team's teamfights I'm in (fights table), damage_taken_share in fights
+Mostly; the fight clustering is a heuristic
+Objective and macro
+obj_presence, plates_14, offlane_takedowns_14, objective_costing_deaths (reversed)
+Partly; wave management and rotations aren't in the data
+Scaling and farm-focused
+CS per min from 14 to 25, low early takedowns, champion class (Data Dragon tags)
+Partly; mostly a function of champion picks, so partly a guess
+Two honesty rules on the profile page: show the interval bar for every score, never a lone number, and write a one-line caveat under the two partial archetypes. Archetypes describe how you play, not whether it wins; whether a style wins comes only from the validation plan.
+Build order and open questions
+Build in this order so each step produces something you can look at in the Flask dashboard.
+1.  lane_opponent + frame_snapshots, then gold_diff_14, xp_diff_14, cs_10, cs_diff_10 for all 10 players.
+2.  deaths_classified (zones checked on a map plot), giving #3, #6, #7, #8, #9.
+3.  duels_v2 with the pooled expected-win model.
+4.  objective_presence, offlane_takedowns, first_back, champ_comfort, team_gold_curve, fights.
+5.  One wide table, player_game_features, one row per (matchId, participantId), tier tag per column in a small metadata table.
+6.  Effect-size report (step 2 of the validation plan), then models per role, top first.
+7.  Profile page last, once the percentile machinery exists.
+Open questions
+• Do the raw match JSONs expose role-quest progress or completion time? Grep a 2026 game for "quest" or "role" keys; if present, quest completion time is a strong new tier B variable for top.
+• What date range and patches do the ~125 games cover? If they cross a large patch, add patch as a control.
+• Were any Solo/Duo games played with a duo partner? A duo flag is a reasonable control for queue 420.
+• Challenge names here are the expected Riot keys and are not yet checked against riot_fields_real.py.

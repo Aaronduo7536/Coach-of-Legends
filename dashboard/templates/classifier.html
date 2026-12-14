@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coach of Legends - Overview</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; color: #111; background: #fff; font-size: 15px; line-height: 1.5; }
+  header.top { border-bottom: 1px solid #111; padding: 12px 24px; }
+  header.top h1 { font-size: 20px; margin: 0; }
+  header.top a { font-size: 13px; margin-left: 12px; color: #111; }
+  main { padding: 8px 24px 60px 24px; max-width: 1300px; margin: 0 auto; }
+  h2 { font-size: 20px; margin: 32px 0 8px 0; }
+  .bar { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin: 16px 0; }
+  .bar .who { font-weight: 700; font-size: 18px; }
+  .bar .meta { color: #555; }
+  select { padding: 5px 8px; border: 1px solid #111; border-radius: 3px; font: inherit; background: #fff; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; align-items: start; }
+  @media (max-width: 1000px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 650px) { .grid { grid-template-columns: 1fr; } }
+  .card { border: 2px solid #111; border-radius: 4px; padding: 10px 12px; cursor: pointer; background: #fff; }
+  .card.leaning { border: 2px dashed #888; }
+  .card.not_enough { border: 2px solid #ccc; color: #888; }
+  .card.open { grid-column: 1 / -1; cursor: default; }
+  .card .chips { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+  .chip { border: 1px solid #111; border-radius: 3px; padding: 0 6px; font-weight: 700; letter-spacing: .03em; }
+  .badge { color: #555; }
+  .badge.confirmed { color: #1a7f37; font-weight: 700; }
+  .badge.leaning { color: #888; }
+  .card .module { color: #555; font-size: 13px; margin-top: 4px; }
+  .card .label { font-size: 18px; font-weight: 700; margin: 2px 0; }
+  .card .headline { font-size: 14px; }
+  .card .stat { margin-top: 6px; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .detail { margin-top: 12px; border-top: 1px solid #ddd; padding-top: 10px; cursor: default; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { border-bottom: 1px solid #e3e3e3; padding: 5px 10px; text-align: left; }
+  th { border-bottom: 2px solid #111; white-space: nowrap; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .detail h4 { margin: 14px 0 4px 0; font-size: 14px; }
+  .detail ul { margin: 4px 0 4px 18px; padding: 0; }
+  button.toggle { font: inherit; font-size: 13px; border: 1px solid #111; background: #fff; border-radius: 3px; padding: 2px 8px; cursor: pointer; }
+  .math { margin: 8px 0; overflow-x: auto; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  @media (max-width: 800px) { .cols { grid-template-columns: 1fr; } }
+  .col h3 { margin: 0 0 8px 0; font-size: 17px; padding-bottom: 4px; }
+  .col.keep h3 { border-bottom: 3px solid #1a7f37; }
+  .col.improve h3 { border-bottom: 3px solid #d4531c; }
+  .take { border: 1px solid #ccc; border-left-width: 5px; border-radius: 3px; padding: 8px 12px; margin-bottom: 10px; }
+  .keep .take { border-left-color: #1a7f37; }
+  .improve .take { border-left-color: #d4531c; }
+  .take .t { font-weight: 700; }
+  .take .basis { color: #777; font-size: 12px; margin-top: 4px; }
+  .watch .take { border-left-color: #aaa; color: #555; }
+  .take { cursor: pointer; }
+  .take .badge { font-size: 11px; font-weight: 600; margin-left: 6px; padding: 1px 6px; border-radius: 8px; background: #eee; color: #555; }
+  .take .badge.best { background: #dff3e4; color: #1a7f37; }
+  .take .detail { display: none; margin-top: 6px; font-size: 12px; color: #555; }
+  .take.open .detail { display: block; }
+  .take .detail table { border-collapse: collapse; margin-top: 4px; }
+  .take .detail td, .take .detail th { padding: 1px 10px 1px 0; text-align: left; }
+  .tag { font-size: 12px; color: #555; border: 1px solid #aaa; border-radius: 3px; padding: 0 5px; margin-left: 6px; }
+  .rule { background: #fff6e5; border: 1px solid #d98300; padding: 8px 12px; margin-bottom: 10px; border-radius: 3px; }
+  .empty { color: #777; }
+  footer { margin-top: 40px; color: #555; font-size: 13px; border-top: 1px solid #ddd; padding-top: 10px; }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Coach of Legends <a href="/">Overview</a> <a href="/games">Stats</a> <a href="/features">Variables</a></h1>
+</header>
+<main>
+  <div class="bar">
+    <span class="who" id="who">...</span>
+    <span class="meta" id="meta"></span>
+    <label>Account
+      <select id="player"></select>
+    </label>
+    <label>Role
+      <select id="role">
+        <option value="ALL">All roles (general)</option>
+        <option value="TOP">Top</option>
+        <option value="JUNGLE">Jungle</option>
+        <option value="MIDDLE">Mid</option>
+        <option value="BOTTOM">ADC</option>
+        <option value="UTILITY">Support</option>
+      </select>
+    </label>
+  </div>
+
+  <h2>Your labels</h2>
+  <div class="grid" id="cards"><span class="empty">Loading...</span></div>
+
+  <h2>Takeaways</h2>
+  <div id="session"></div>
+  <div class="cols">
+    <div class="col keep"><h3>General strengths</h3><div id="general_pro"></div></div>
+    <div class="col improve"><h3>General improvements</h3><div id="general_con"></div></div>
+  </div>
+  <div class="cols" style="margin-top:18px">
+    <div class="col keep"><h3>Role strengths</h3><div id="role_pro"></div></div>
+    <div class="col improve"><h3>Role improvements</h3><div id="role_con"></div></div>
+  </div>
+
+  <footer id="foot"></footer>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script src="/static/classifier.js"></script>
+</body>
+</html>

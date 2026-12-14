@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coach of Legends - Dashboard</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; color: #111; background: #fff; font-size: 15px; line-height: 1.5; }
+  header { background: #fff; border-bottom: 1px solid #111; padding: 12px 24px; position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 20px; margin: 0 0 10px 0; }
+  header h1 a { font-size: 13px; font-weight: normal; margin-left: 12px; color: #111; }
+  .filters { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+  .filters label { display: flex; gap: 6px; align-items: center; }
+  select { padding: 5px 8px; border: 1px solid #111; border-radius: 3px; font: inherit; background: #fff; color: #111; max-width: 220px; }
+  input[type=text] { padding: 6px 8px; border: 1px solid #111; border-radius: 3px; font: inherit; }
+  main { padding: 8px 24px 60px 24px; max-width: 1300px; margin: 0 auto; }
+  h2 { font-size: 20px; margin: 40px 0 12px 0; font-weight: 700; }
+  h2 .count { font-size: 15px; font-weight: normal; color: #555; margin-left: 8px; }
+  .cards { display: flex; flex-wrap: wrap; gap: 12px; }
+  .card { border: 1px solid #111; border-radius: 4px; padding: 12px 18px; min-width: 130px; }
+  .card .v { font-size: 26px; font-weight: 700; line-height: 1.2; }
+  .card .l { color: #444; font-size: 14px; }
+  table { border-collapse: collapse; width: 100%; background: #fff; }
+  th, td { border-bottom: 1px solid #e3e3e3; padding: 8px 12px; text-align: left; }
+  th { background: #fff; cursor: pointer; user-select: none; white-space: nowrap; border-bottom: 2px solid #111; font-weight: 700; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.clickable { cursor: pointer; }
+  tr.clickable:hover td { background: #f1f1f1; }
+  .win { color: #1a7f37; font-weight: 700; }
+  .loss { color: #c0392b; font-weight: 700; }
+  .tag { font-size: 12px; color: #555; border: 1px solid #aaa; border-radius: 3px; padding: 0 5px; margin-left: 6px; font-weight: normal; }
+  .scroll { max-height: 560px; overflow: auto; border: 1px solid #111; }
+  .scroll th { position: sticky; top: 0; z-index: 1; }
+  .nolimit { max-height: none; }
+  #detail { display: none; position: fixed; inset: 0; background: #fff; overflow: auto; z-index: 10; padding: 16px 24px 60px 24px; }
+  #detail .inner { max-width: 1300px; margin: 0 auto; }
+  button { padding: 6px 14px; border: 1px solid #111; background: #fff; border-radius: 3px; cursor: pointer; font: inherit; color: #111; }
+  button:hover { background: #111; color: #fff; }
+  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .chartbox { border: 1px solid #111; border-radius: 4px; padding: 12px; height: 340px; }
+  tr.me td { background: #e6e6e6; }
+  tr.opp td { background: #f3f3f3; }
+  tr.teamhead td { font-weight: 700; border-bottom: 1px solid #111; padding-top: 14px; background: #fff; }
+  .ev-kill { color: #1a7f37; }
+  .ev-death { color: #c0392b; }
+  .ev-assist { color: #2b6cb0; }
+  .events { list-style: none; padding: 0; margin: 0; max-height: 460px; overflow: auto; border: 1px solid #111; }
+  .events li { padding: 6px 12px; border-bottom: 1px solid #e3e3e3; }
+  .events li.early { background: #f1f1f1; font-weight: 700; }
+  .mm { display: inline-block; width: 56px; color: #555; font-variant-numeric: tabular-nums; }
+  pre.raw { border: 1px solid #111; padding: 12px; max-height: 380px; overflow: auto; font-size: 13px; }
+  .card .sub { color: #666; font-size: 12px; margin-top: 2px; }
+  .card .tight { color: #888; }
+  .quickgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+  .quickgrid .card { min-width: 0; display: flex; flex-direction: column; justify-content: flex-start; min-height: 112px; }
+  .quickgrid .card .desc { color: #777; font-size: 12px; line-height: 1.3; margin-top: 2px; }
+  .quickgrid .card .sub { margin-top: auto; padding-top: 6px; }
+  .hint { color: #555; margin: 0 0 10px 0; }
+  .chip { display: none; border: 1px solid #111; border-radius: 12px; padding: 2px 10px; cursor: pointer; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Coach of Legends <a href="/">Overview</a> <a href="/games">Stats</a> <a href="/features">Variables</a></h1>
+  <div class="filters">
+    <label>Account <select id="f-me"></select></label>
+    <label>Queue <select id="f-queue"></select></label>
+    <label>Role <select id="f-role"></select></label>
+    <label>Champion <select id="f-champion"></select></label>
+    <label>Patch <select id="f-patch"></select></label>
+    <label>Played with/vs <select id="f-player"></select></label>
+    <label>Side <select id="f-side">
+      <option value="">Either</option>
+      <option value="with">Teammate</option>
+      <option value="against">Opponent</option>
+    </select></label>
+    <label><input type="checkbox" id="f-remakes" checked> Exclude remakes</label>
+  </div>
+</header>
+
+<main>
+  <h2>Overview</h2>
+  <div class="cards" id="kpis"></div>
+
+  <h2>Quick stats <span class="count" id="quick-title"></span></h2>
+  <p class="hint" id="quick-hint">Pick a role in the filters above to see that role's common stats. Small grey text shows your average in wins vs losses.</p>
+  <div class="quickgrid" id="quick"></div>
+
+  <h2>Games <span class="count" id="games-count"></span></h2>
+  <div class="scroll"><table id="games-table"></table></div>
+
+  <h2>Players <span class="count" id="players-count"></span></h2>
+  <div class="scroll"><table id="players-table"></table></div>
+
+  <h2>All stats</h2>
+  <p><input type="text" id="stat-search" placeholder="Search stats" size="30"></p>
+  <div class="scroll"><table id="stats-table"></table></div>
+</main>
+
+<div id="detail"><div class="inner">
+  <p><button id="detail-close">&larr; Back</button></p>
+  <h2 id="d-title" style="margin-top:8px"></h2>
+  <div id="d-sub" style="color:#555"></div>
+
+  <h2>Scoreboard</h2>
+  <div class="scroll nolimit"><table id="d-scoreboard"></table></div>
+  <div id="d-raw-box" style="display:none">
+    <h2 id="d-raw-title"></h2>
+    <pre class="raw" id="d-raw"></pre>
+  </div>
+
+  <h2>You vs lane opponent</h2>
+  <div class="charts">
+    <div class="chartbox"><canvas id="c-gold"></canvas></div>
+    <div class="chartbox"><canvas id="c-golddiff"></canvas></div>
+    <div class="chartbox"><canvas id="c-cs"></canvas></div>
+    <div class="chartbox"><canvas id="c-xp"></canvas></div>
+  </div>
+
+  <h2>Events</h2>
+  <p><label><input type="checkbox" id="d-plates"> Show turret plates</label></p>
+  <ul class="events" id="d-events"></ul>
+
+  <h2>Every stat, you vs lane opponent</h2>
+  <p><input type="text" id="d-cmp-search" placeholder="Search stats" size="30"></p>
+  <div class="scroll"><table id="d-compare"></table></div>
+</div></div>
+
+<script src="/static/chart.umd.min.js"></script>
+<script>
+// ---------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------
+function el(id) { return document.getElementById(id); }
+
+function esc(value) {
+  if (value === null || value === undefined) { return ""; }
+  return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// number formatting: thousands separators, fewer decimals for big numbers
+function fmt(value) {
+  if (value === null || value === undefined) { return "—"; }
+  if (typeof value !== "number") { return esc(value); }
+  var a = Math.abs(value);
+  var digits = 3;
+  if (Number.isInteger(value)) { digits = 0; }
+  else if (a >= 100) { digits = 0; }
+  else if (a >= 10) { digits = 1; }
+  else if (a >= 1) { digits = 2; }
+  return value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+function pct(value) {
+  if (value === null || value === undefined) { return "—"; }
+  return (value * 100).toFixed(0) + "%";
+}
+
+function clock(seconds) {
+  var m = Math.floor(seconds / 60);
+  var s = Math.floor(seconds % 60);
+  return m + ":" + (s < 10 ? "0" : "") + s;
+}
+
+function minuteClock(minute) {
+  if (minute === null || minute === undefined) { return ""; }
+  return clock(minute * 60);
+}
+
+function getJson(url) {
+  return fetch(url).then(function (r) { return r.json(); });
+}
+
+function fillSelect(select, firstLabel, items, withCounts) {
+  var html = '<option value="">' + firstLabel + '</option>';
+  for (var i = 0; i < items.length; i++) {
+    html += '<option value="' + esc(items[i].value) + '">' + esc(items[i].label) +
+            (withCounts ? ' (' + items[i].games + ')' : '') + '</option>';
+  }
+  select.innerHTML = html;
+}
+
+// generic sortable table: columns = [{key, label, num, render(row)}]
+function makeTable(tableEl, columns, rows, state, onChange, rowClick) {
+  var sorted = rows.slice();
+  if (state.key) {
+    var key = state.key;
+    var dir = state.dir;
+    sorted.sort(function (a, b) {
+      var x = a[key];
+      var y = b[key];
+      if (x === null || x === undefined) { return 1; }
+      if (y === null || y === undefined) { return -1; }
+      if (x < y) { return -1 * dir; }
+      if (x > y) { return 1 * dir; }
+      return 0;
+    });
+  }
+  var html = "<thead><tr>";
+  for (var c = 0; c < columns.length; c++) {
+    var arrow = "";
+    if (state.key === columns[c].key) { arrow = state.dir === 1 ? " ▲" : " ▼"; }
+    html += '<th class="' + (columns[c].num ? "num" : "") + '" data-key="' + columns[c].key + '">' + esc(columns[c].label) + arrow + "</th>";
+  }
+  html += "</tr></thead><tbody>";
+  for (var r = 0; r < sorted.length; r++) {
+    html += '<tr data-i="' + r + '" class="' + (rowClick ? "clickable" : "") + '">';
+    for (var c2 = 0; c2 < columns.length; c2++) {
+      html += '<td class="' + (columns[c2].num ? "num" : "") + '">' + columns[c2].render(sorted[r]) + "</td>";
+    }
+    html += "</tr>";
+  }
+  html += "</tbody>";
+  tableEl.innerHTML = html;
+
+  var heads = tableEl.querySelectorAll("th");
+  for (var h = 0; h < heads.length; h++) {
+    heads[h].onclick = function () {
+      var k = this.getAttribute("data-key");
+      if (state.key === k) { state.dir = -state.dir; } else { state.key = k; state.dir = 1; }
+      onChange();
+    };
+  }
+  if (rowClick) {
+    var trs = tableEl.querySelectorAll("tbody tr");
+    for (var t = 0; t < trs.length; t++) {
+      trs[t].onclick = function () { rowClick(sorted[parseInt(this.getAttribute("data-i"), 10)]); };
+    }
+  }
+}
+
+// ---------------------------------------------------------------
+// Filters
+// ---------------------------------------------------------------
+var currentMe = "";   // tracked account folder; the server defaults to Elder Andre when empty
+
+function filterString(includePlayer) {
+  var params = [];
+  params.push("me=" + encodeURIComponent(currentMe));
+  params.push("queue=" + encodeURIComponent(el("f-queue").value));
+  params.push("role=" + encodeURIComponent(el("f-role").value));
+  params.push("champion=" + encodeURIComponent(el("f-champion").value));
+  params.push("patch=" + encodeURIComponent(el("f-patch").value));
+  params.push("exclude_remakes=" + (el("f-remakes").checked ? "1" : "0"));
+  if (includePlayer) {
+    params.push("player=" + encodeURIComponent(el("f-player").value));
+    params.push("side=" + encodeURIComponent(el("f-side").value));
+  }
+  return params.join("&");
+}
+
+function queryString() { return filterString(true); }
+
+function loadFilters() {
+  return getJson("/api/filters?me=" + encodeURIComponent(currentMe)).then(function (data) {
+    currentMe = data.me;
+    var accountHtml = "";
+    for (var a = 0; a < data.accounts.length; a++) {
+      var acc = data.accounts[a];
+      accountHtml += '<option value="' + esc(acc.value) + '"' + (acc.value === currentMe ? " selected" : "") + '>' +
+                     esc(acc.label) + " (" + acc.games + ")</option>";
+    }
+    el("f-me").innerHTML = accountHtml;
+    fillSelect(el("f-queue"), "All", data.queues, true);
+    fillSelect(el("f-role"), "All", data.roles, true);
+    fillSelect(el("f-champion"), "All", data.champions, true);
+    fillSelect(el("f-patch"), "All", data.patches, true);
+    fillSelect(el("f-player"), "Anyone", data.players, true);
+  });
+}
+
+// ---------------------------------------------------------------
+// KPIs
+// ---------------------------------------------------------------
+var KPI_TIPS = {
+  "KDA": "(kills + assists) / deaths, all games combined",
+  "Avg K / D / A": "average kills, deaths and assists per game",
+  "CS / min": "average per game",
+  "Vision / min": "average per game",
+  "Damage / min": "damage to champions, average per game",
+  "Gold / min": "average per game",
+  "Kill participation": "(kills + assists) / team kills, average per game",
+  "CS at 10:00": "average over games that reached 10 minutes"
+};
+
+function loadKpis() {
+  return getJson("/api/kpis?" + queryString()).then(function (k) {
+    var cards = [
+      ["Games", k.games],
+      ["Win rate", pct(k.win_rate)],
+      ["KDA", fmt(k.kda)],
+      ["Avg K / D / A", k.games ? fmt(k.avg_kills) + " / " + fmt(k.avg_deaths) + " / " + fmt(k.avg_assists) : "\u2014"],
+      ["CS / min", fmt(k.cs_per_min)],
+      ["Vision / min", fmt(k.vision_per_min)],
+      ["Damage / min", fmt(k.damage_per_min)],
+      ["Gold / min", fmt(k.gold_per_min)],
+      ["Kill participation", pct(k.kill_participation)],
+      ["Deaths / game", fmt(k.deaths_per_game)],
+      ["CS at 10:00", fmt(k.cs_at_10)]
+    ];
+    var html = "";
+    for (var i = 0; i < cards.length; i++) {
+      var tip = KPI_TIPS[cards[i][0]] ? ' title="' + esc(KPI_TIPS[cards[i][0]]) + '"' : "";
+      html += '<div class="card"' + tip + '><div class="v">' + cards[i][1] + '</div><div class="l">' + cards[i][0] + "</div></div>";
+    }
+    el("kpis").innerHTML = html;
+  });
+}
+
+// ---------------------------------------------------------------
+// Players you have played with
+// ---------------------------------------------------------------
+var playersData = [];
+var playersSort = { key: "total", dir: -1 };
+
+function renderPlayers() {
+  var columns = [
+    { key: "name", label: "Player", render: function (p) { return esc(p.name); } },
+    { key: "total", label: "Games", num: true, render: function (p) { return p.total; } },
+    { key: "with_games", label: "As teammate", num: true, render: function (p) { return p.with_games; } },
+    { key: "with_win_rate", label: "Win rate together", num: true, render: function (p) { return p.with_games ? pct(p.with_win_rate) : "—"; } },
+    { key: "against_games", label: "As opponent", num: true, render: function (p) { return p.against_games; } },
+    { key: "against_win_rate", label: "Win rate against", num: true, render: function (p) { return p.against_games ? pct(p.against_win_rate) : "—"; } }
+  ];
+  makeTable(el("players-table"), columns, playersData, playersSort, renderPlayers, function (p) {
+    el("f-player").value = p.token;
+    refreshAll();
+    window.scrollTo(0, 0);
+  });
+}
+
+function loadPlayers() {
+  return getJson("/api/players?" + filterString(false)).then(function (data) {
+    playersData = data.players;
+    el("players-count").textContent = playersData.length + " seen in 2+ games";
+    renderPlayers();
+  });
+}
+
+// ---------------------------------------------------------------
+// Game list
+// ---------------------------------------------------------------
+var gamesData = [];
+var gamesSort = { key: "started", dir: -1 };
+
+function renderGames() {
+  var columns = [
+    { key: "started", label: "Date", render: function (g) { return esc(g.date) + (g.remake ? ' <span class="tag">remake</span>' : ""); } },
+    { key: "queue", label: "Queue", render: function (g) { return esc(g.queue); } },
+    { key: "champion", label: "Champion", render: function (g) { return esc(g.champion); } },
+    { key: "role", label: "Role", render: function (g) { return esc(g.role); } },
+    { key: "win", label: "Result", render: function (g) { return g.win === 1 ? '<span class="win">Win</span>' : '<span class="loss">Loss</span>'; } },
+    { key: "kills", label: "K/D/A", num: true, render: function (g) { return g.kills + " / " + g.deaths + " / " + g.assists; } },
+    { key: "cs", label: "CS", num: true, render: function (g) { return g.cs; } },
+    { key: "duration", label: "Duration", num: true, render: function (g) { return clock(g.duration); } },
+    { key: "patch", label: "Patch", render: function (g) { return esc(g.patch); } }
+  ];
+  makeTable(el("games-table"), columns, gamesData, gamesSort, renderGames, function (g) { openGame(g.match_id); });
+}
+
+function loadGames() {
+  return getJson("/api/games?" + queryString()).then(function (data) {
+    gamesData = data.games;
+    el("games-count").textContent = gamesData.length + " games";
+    renderGames();
+  });
+}
+
+// ---------------------------------------------------------------
+// All stats
+// ---------------------------------------------------------------
+var statsData = [];
+var statsSort = { key: null, dir: 1 };
+
+function renderStats() {
+  var search = el("stat-search").value.toLowerCase();
+  var rows = [];
+  for (var i = 0; i < statsData.length; i++) {
+    if (search === "" || statsData[i].stat.toLowerCase().indexOf(search) !== -1) { rows.push(statsData[i]); }
+  }
+  var columns = [
+    { key: "stat", label: "Stat", render: function (s) { return esc(s.stat) + (s.source === "derived" ? ' <span class="tag">derived</span>' : ""); } },
+    { key: "avg_all", label: "Average", num: true, render: function (s) { return fmt(s.avg_all); } },
+    { key: "avg_win", label: "In wins", num: true, render: function (s) { return fmt(s.avg_win); } },
+    { key: "avg_loss", label: "In losses", num: true, render: function (s) { return fmt(s.avg_loss); } },
+    { key: "difference", label: "Win - loss", num: true, render: function (s) { return fmt(s.difference); } },
+    { key: "n", label: "n", num: true, render: function (s) { return s.n; } }
+  ];
+  makeTable(el("stats-table"), columns, rows, statsSort, renderStats, null);
+}
+
+function loadStats() {
+  return getJson("/api/stats?" + queryString()).then(function (data) {
+    statsData = data.stats;
+    renderStats();
+  });
+}
+
+function quickValue(kind, v) {
+  if (v === null || v === undefined) { return "\u2014"; }
+  if (kind === "pct") { return (v * 100).toFixed(0) + "%"; }
+  var d = 1;
+  if (kind.slice(-1) === "0") { d = 0; } else if (kind.slice(-1) === "2") { d = 2; }
+  var text = Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+  if (v < 0) { text = "-" + text; } else if (kind.slice(0, 3) === "sgn" && v > 0) { text = "+" + text; }
+  return text;
+}
+
+function loadQuick() {
+  return getJson("/api/quick?" + queryString()).then(function (q) {
+    if (!q.available) {
+      el("quick").innerHTML = "";
+      el("quick-hint").textContent = "Run build_features.py to enable quick stats.";
+      return;
+    }
+    el("quick-title").textContent = q.role_label + " \u00b7 " + q.games + " games";
+    var duel;
+    if (q.duels >= 15) {
+      duel = '<div class="card" title="1v1 kills with no assists and no tower damage. Expected win rate accounts for level and gold lead."><div class="v">' + pct(q.duel_win_rate) +
+        '</div><div class="l">Duel win rate</div><div class="desc">1v1 kills, no assists or tower</div><div class="sub">' + q.duel_wins + " of " + q.duels + " duels \u00b7 expected " + pct(q.duel_expected_rate) + "</div></div>";
+    } else {
+      duel = '<div class="card"><div class="v">\u2014</div><div class="l">Duel win rate</div><div class="desc">1v1 kills, no assists or tower</div><div class="sub">only ' + q.duels + " duels (need 15)</div></div>";
+    }
+    var ahead = q.lead.ahead, behind = q.lead.behind;
+    duel += '<div class="card" title="Win rate in games where you led / trailed your lane at 14:00"><div class="v">' + pct(ahead.win_rate) +
+      '</div><div class="l">Win rate when ahead at 14</div><div class="desc">led your lane in gold at 14:00</div><div class="sub">' + ahead.games + ' games \u00b7 behind: ' + pct(behind.win_rate) + " (" + behind.games + ")</div></div>";
+    var html = "";
+    for (var i = 0; i < q.cards.length; i++) {
+      var c = q.cards[i];
+      var tip = c.tip ? ' title="' + esc(c.tip) + '"' : "";
+      var desc = c.tip ? '<div class="desc">' + esc(c.tip) + "</div>" : "";
+      var sub = (c.in_wins === null && c.in_losses === null) ? "no data" :
+        "wins " + quickValue(c.kind, c.in_wins) + ' <span class="tight">/</span> losses ' + quickValue(c.kind, c.in_losses);
+      html += '<div class="card"' + tip + '><div class="v">' + quickValue(c.kind, c.avg) + '</div><div class="l">' + esc(c.label) +
+        '</div>' + desc + '<div class="sub">' + sub + "</div></div>";
+    }
+    el("quick").innerHTML = duel + html;
+  });
+}
+
+function refreshAll() {
+  loadKpis();
+  loadQuick();
+  loadPlayers();
+  loadGames();
+  loadStats();
+}
+
+// ---------------------------------------------------------------
+// Game detail
+// ---------------------------------------------------------------
+var detail = null;
+var charts = {};
+var cmpSort = { key: null, dir: 1 };
+
+function closeGame() {
+  el("detail").style.display = "none";
+  window.location.hash = "";
+}
+
+function openGame(matchId) {
+  window.location.hash = "game=" + matchId;
+  getJson("/api/game/" + encodeURIComponent(matchId) + "?me=" + encodeURIComponent(currentMe)).then(function (data) {
+    if (data.error) { alert(data.error); return; }
+    detail = data;
+    el("detail").style.display = "block";
+    el("detail").scrollTop = 0;
+    renderDetail();
+  });
+}
+
+function renderDetail() {
+  var h = detail.header;
+  el("d-title").innerHTML = esc(h.queue) + " &middot; " + (h.win === 1 ? '<span class="win">Victory</span>' : '<span class="loss">Defeat</span>');
+  el("d-sub").textContent = "Patch " + h.patch + " · " + h.date + " · " + clock(h.duration) + (h.remake ? " · remake" : "");
+  el("d-raw-box").style.display = "none";
+  renderScoreboard();
+  renderCharts();
+  renderEvents();
+  renderCompare();
+}
+
+function itemList(items) {
+  var parts = [];
+  for (var i = 0; i < items.length; i++) { if (items[i] > 0) { parts.push(items[i]); } }
+  return parts.join(", ");
+}
+
+function renderScoreboard() {
+  var players = detail.scoreboard.slice();
+  var html = "<thead><tr><th>Player</th><th>Champion</th><th>Role</th><th class='num'>K/D/A</th><th class='num'>CS</th><th class='num'>Gold</th><th class='num'>Damage</th><th class='num'>Vision</th><th>Items</th></tr></thead><tbody>";
+  var sides = ["Your team", "Enemy team"];
+  for (var s = 0; s < sides.length; s++) {
+    html += '<tr class="teamhead"><td colspan="9">' + sides[s] + "</td></tr>";
+    for (var i = 0; i < players.length; i++) {
+      var p = players[i];
+      if (p.side !== sides[s]) { continue; }
+      var cls = p.is_me ? "me" : (p.is_opponent ? "opp" : "");
+      var name = p.is_me ? "<b>You</b>" : esc(p.name);
+      var champ = esc(p.champion) + (p.is_opponent ? " <span class='tag'>lane opponent</span>" : "");
+      html += '<tr class="clickable ' + cls + '" data-pid="' + p.participant_id + '"><td>' + name + "</td><td>" + champ + "</td><td>" + esc(p.role) +
+              "</td><td class='num'>" + p.kills + " / " + p.deaths + " / " + p.assists + "</td><td class='num'>" + p.cs +
+              "</td><td class='num'>" + fmt(p.gold) + "</td><td class='num'>" + fmt(p.damage) + "</td><td class='num'>" + p.vision +
+              "</td><td>" + itemList(p.items) + "</td></tr>";
+    }
+  }
+  html += "</tbody>";
+  el("d-scoreboard").innerHTML = html;
+  var rows = el("d-scoreboard").querySelectorAll("tr.clickable");
+  for (var r = 0; r < rows.length; r++) {
+    rows[r].onclick = function () { showRaw(parseInt(this.getAttribute("data-pid"), 10)); };
+  }
+}
+
+function showRaw(participantId) {
+  var matchId = detail.header.match_id;
+  getJson("/api/participant/" + encodeURIComponent(matchId) + "/" + participantId).then(function (data) {
+    var keys = Object.keys(data.fields).sort();
+    var lines = [];
+    for (var i = 0; i < keys.length; i++) {
+      var value = data.fields[keys[i]];
+      lines.push(keys[i] + " = " + (value === null ? "null" : value));
+    }
+    var who = "Player " + participantId;
+    for (var j = 0; j < detail.scoreboard.length; j++) {
+      if (detail.scoreboard[j].participant_id === participantId) {
+        who = detail.scoreboard[j].name + " (" + detail.scoreboard[j].champion + ")";
+      }
+    }
+    el("d-raw-title").textContent = "All fields: " + who;
+    el("d-raw").textContent = lines.join("\n");
+    el("d-raw-box").style.display = "block";
+  });
+}
+
+// charts: black = you, gray = lane opponent
+var BLACK = "#111111";
+var GRAY = "#9a9a9a";
+
+function drawChart(canvasId, title, labels, datasets, isBar) {
+  if (charts[canvasId]) { charts[canvasId].destroy(); }
+  charts[canvasId] = new Chart(el(canvasId), {
+    type: isBar ? "bar" : "line",
+    data: { labels: labels, datasets: datasets },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        title: { display: true, text: title, align: "start", color: BLACK, font: { size: 16, weight: "bold" }, padding: { bottom: 8 } },
+        legend: { display: datasets.length > 1, align: "start", labels: { color: BLACK, font: { size: 13 }, boxWidth: 14 } }
+      },
+      elements: { point: { radius: 0 }, line: { borderWidth: 3 } },
+      scales: {
+        x: { ticks: { color: BLACK, font: { size: 13 }, maxTicksLimit: 10 }, grid: { display: false },
+             title: { display: true, text: "Minute", color: BLACK, font: { size: 13 } } },
+        y: { ticks: { color: BLACK, font: { size: 13 }, callback: function (v) { return v.toLocaleString("en-US"); } },
+             grid: { color: function (ctx) { return ctx.tick && ctx.tick.value === 0 ? BLACK : "#e3e3e3"; } } }
+      }
+    }
+  });
+}
+
+function renderCharts() {
+  var c = detail.charts;
+  var labels = [];
+  for (var i = 0; i < c.you.minute.length; i++) { labels.push(Math.round(c.you.minute[i])); }
+  var hasOpp = (c.opponent !== null);
+
+  function two(key) {
+    var sets = [{ label: "You", data: c.you[key], borderColor: BLACK, backgroundColor: BLACK }];
+    if (hasOpp) { sets.push({ label: c.opponent_label, data: c.opponent[key], borderColor: GRAY, backgroundColor: GRAY }); }
+    return sets;
+  }
+  drawChart("c-gold", "Total gold", labels, two("total_gold"), false);
+  drawChart("c-cs", "CS (minions + jungle)", labels, two("cs"), false);
+  drawChart("c-xp", "XP", labels, two("xp"), false);
+
+  if (hasOpp) {
+    var diff = [];
+    var colors = [];
+    for (var j = 0; j < c.you.total_gold.length; j++) {
+      var d = c.you.total_gold[j] - c.opponent.total_gold[j];
+      diff.push(d);
+      colors.push(d >= 0 ? BLACK : GRAY);
+    }
+    drawChart("c-golddiff", "Gold lead (black = ahead, gray = behind)", labels,
+              [{ label: "Gold lead", data: diff, backgroundColor: colors }], true);
+  } else {
+    drawChart("c-golddiff", "Gold lead (no lane opponent)", labels, [{ label: "Gold lead", data: [] }], true);
+  }
+}
+
+function renderEvents() {
+  var showPlates = el("d-plates").checked;
+  var html = "";
+  var count = 0;
+  for (var i = 0; i < detail.events.length; i++) {
+    var e = detail.events[i];
+    if (e.kind === "plate" && !showPlates) { continue; }
+    var cls = "";
+    if (e.kind === "kill") { cls = "ev-kill"; }
+    if (e.kind === "death") { cls = "ev-death"; }
+    if (e.kind === "assist") { cls = "ev-assist"; }
+    html += '<li class="' + (e.early_death ? "early" : "") + '"><span class="mm">' + minuteClock(e.minute) + '</span><span class="' + cls + '">' +
+            esc(e.text) + "</span>" + (e.early_death ? ' <span class="tag">early death</span>' : "") + "</li>";
+    count++;
+  }
+  if (count === 0) { html = "<li>No events.</li>"; }
+  el("d-events").innerHTML = html;
+}
+
+function renderCompare() {
+  var search = el("d-cmp-search").value.toLowerCase();
+  var rows = [];
+  for (var i = 0; i < detail.comparison.length; i++) {
+    var r = detail.comparison[i];
+    if (search === "" || r.stat.toLowerCase().indexOf(search) !== -1) { rows.push(r); }
+  }
+  if (detail.comparison.length === 0) {
+    el("d-compare").innerHTML = "<tbody><tr><td>No lane opponent for this game.</td></tr></tbody>";
+    return;
+  }
+  var columns = [
+    { key: "stat", label: "Stat", render: function (r) { return esc(r.stat); } },
+    { key: "you", label: "You", num: true, render: function (r) { return fmt(r.you); } },
+    { key: "opponent", label: "Lane opponent", num: true, render: function (r) { return fmt(r.opponent); } },
+    { key: "difference", label: "Difference", num: true, render: function (r) { return fmt(r.difference); } }
+  ];
+  makeTable(el("d-compare"), columns, rows, cmpSort, renderCompare, null);
+}
+
+// ---------------------------------------------------------------
+// Start up
+// ---------------------------------------------------------------
+el("f-me").onchange = function () {
+  currentMe = el("f-me").value;
+  closeGame();
+  loadFilters().then(refreshAll);   // every other dropdown only lists this account's own games
+};
+el("f-queue").onchange = refreshAll;
+el("f-role").onchange = refreshAll;
+el("f-champion").onchange = refreshAll;
+el("f-patch").onchange = refreshAll;
+el("f-player").onchange = refreshAll;
+el("f-side").onchange = refreshAll;
+el("f-remakes").onchange = refreshAll;
+el("stat-search").oninput = renderStats;
+el("detail-close").onclick = closeGame;
+el("d-plates").onchange = renderEvents;
+el("d-cmp-search").oninput = renderCompare;
+
+loadFilters().then(function () {
+  refreshAll();
+  var hash = window.location.hash;
+  if (hash.indexOf("#game=") === 0) { openGame(hash.substring(6)); }
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coach of Legends - Variables and model</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; color: #111; background: #fff; font-size: 15px; line-height: 1.5; }
+  header { border-bottom: 1px solid #111; padding: 12px 24px; }
+  header h1 { font-size: 20px; margin: 0; }
+  header a { font-size: 13px; margin-left: 12px; color: #111; }
+  main { padding: 8px 24px 60px 24px; max-width: 1300px; margin: 0 auto; }
+  h2 { font-size: 20px; margin: 36px 0 6px 0; }
+  p.note { color: #444; margin: 4px 0 10px 0; max-width: 900px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border-bottom: 1px solid #e3e3e3; padding: 6px 10px; text-align: left; }
+  th { border-bottom: 2px solid #111; white-space: nowrap; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .scroll { max-height: 520px; overflow: auto; border: 1px solid #111; }
+  .scroll th { position: sticky; top: 0; background: #fff; }
+  select { padding: 5px 8px; border: 1px solid #111; border-radius: 3px; font: inherit; background: #fff; }
+  .good { color: #1a7f37; font-weight: 700; }
+  .bad { color: #c0392b; font-weight: 700; }
+  .grey { color: #888; }
+  .tag { font-size: 12px; color: #555; border: 1px solid #aaa; border-radius: 3px; padding: 0 5px; margin-left: 6px; }
+  .bar { position: relative; height: 16px; background: #f1f1f1; border: 1px solid #aaa; min-width: 220px; }
+  .bar .iv { position: absolute; top: 0; bottom: 0; background: #111; opacity: .75; }
+  .bar .mid { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #c0392b; }
+  .bar .z40, .bar .z60 { position: absolute; top: 0; bottom: 0; width: 1px; background: #888; }
+  .warn { border: 1px solid #c0392b; padding: 8px 12px; margin: 10px 0; max-width: 900px; }
+</style>
+</head>
+<body>
+<header><h1>Variables and model <a href="/">Overview</a> <a href="/games">Stats</a></h1></header>
+<main>
+<div id="err" class="warn" style="display:none"></div>
+<div id="app">Loading...</div>
+</main>
+<script>
+var ROLE = {TOP: "Top", JUNGLE: "Jungle", MIDDLE: "Mid", BOTTOM: "ADC", UTILITY: "Support"};
+var ROLES = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"];
+var D = null;
+
+function f(v, d) { if (v === null || v === undefined || isNaN(v)) return "-"; return Number(v).toFixed(d === undefined ? 3 : d); }
+function pct(v) { return v === null || v === undefined ? "-" : (v * 100).toFixed(1) + "%"; }
+function esc(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+function table(head, rows, scroll) {
+  var h = "<table><thead><tr>" + head.map(function (c) { return "<th" + (c[1] ? " class='num'" : "") + ">" + esc(c[0]) + "</th>"; }).join("") + "</tr></thead><tbody>";
+  rows.forEach(function (r) { h += "<tr>" + r.map(function (c, i) { return "<td" + (head[i][1] ? " class='num'" : "") + ">" + c + "</td>"; }).join("") + "</tr>"; });
+  h += "</tbody></table>";
+  return scroll ? "<div class='scroll'>" + h + "</div>" : h;
+}
+var SIMPLE = {};
+function simpleFor(role, feature) { return SIMPLE[role + "|" + feature] || null; }
+function winCell(role, feature) { var s = simpleFor(role, feature); return s ? f(s.win_avg, 2) : "-"; }
+function lossCell(role, feature) { var s = simpleFor(role, feature); return s ? f(s.loss_avg, 2) : "-"; }
+function resultCell(role, feature) {
+  var s = simpleFor(role, feature);
+  if (!s || s.win_avg === null || s.loss_avg === null) return "<span class='grey'>-</span>";
+  var diff = s.win_avg - s.loss_avg;
+  var word = diff > 0 ? "higher" : "lower";
+  return "Winners average " + f(s.win_avg, 2) + " vs " + f(s.loss_avg, 2) + " in losses (" + word + " when winning)";
+}
+function yn(v) { return v ? "<span class='good'>yes</span>" : "<span class='grey'>no</span>"; }
+
+function render() {
+  var h = "";
+  D.simple.forEach(function (r) { SIMPLE[r.role + "|" + r.feature] = r; });
+  // --- headline
+  var win = D.model_summary.filter(function (r) { return r.variant === "window14"; });
+  h += "<h2>What this page says</h2>";
+  h += "<p class='note'>Measured at fixed clock times (10 and 14 min) from the timeline, trained on all 10 players per game, folds split by match. "
+    + "All results are descriptive: \"players at this elo who do X tend to win more\", not \"do X to win\".</p>";
+  var passing = win.filter(function (r) { return r.beats_baseline === 1 && r.perm_pass === 1; }).length;
+  h += "<div class='warn'>Leak check: the doc's variable list with whole-game features (objective-costing deaths, objective presence, late deaths...) scores far higher "
+    + "(see the as-specified rows below), but those features are outcomes of winning. With only features measured by minute 14, "
+    + "<b>" + passing + " of 5 roles</b> beat the lane-lead-only baseline and clear the permutation null. Expect the lane lead to carry most of the signal.</div>";
+
+  // --- model summary
+  h += "<h2>Models per role</h2><p class='note'>Cross-validated AUC (5-fold grouped by match, 10 repeats). Null p95 = 95th percentile of AUC with match-level flipped labels (200 shuffles). "
+    + "Time check = train on oldest 70% of matches, test on newest 30%.</p>";
+  var rows = [];
+  D.model_summary.forEach(function (r) {
+    rows.push([r.variant === "window14" ? "<b>window 14</b> (leak-safe)" : "as specified (leaky)", ROLE[r.role], r.n_matches, f(r.base_auc), f(r.model_auc) + " &plusmn; " + f(r.model_auc_sd),
+      f(r.base_logloss), f(r.model_logloss), f(r.model_brier), f(r.null_p95), yn(r.perm_pass), f(r.time_base_auc), f(r.time_model_auc)]);
+  });
+  h += table([["Variant"], ["Role"], ["Matches", 1], ["Baseline AUC", 1], ["Model AUC", 1], ["Base logloss", 1], ["Model logloss", 1], ["Brier", 1], ["Null p95", 1], ["Beats null"], ["Time base", 1], ["Time model", 1]], rows);
+
+  // --- coefficients
+  h += "<h2>Model features and stability</h2><p class='note'>Claim = survives |d| &ge; 0.3 (step 2), selected in &ge; 70% of 500 bootstraps with sign agreement &ge; 90% (step 5), and the model beats the permutation null (step 6).</p>"
+    + "<label>Role <select id='coefRole'></select></label> <label>Variant <select id='coefVar'><option value='window14'>window14</option><option value='as_specified'>as_specified</option></select></label><div id='coefs'></div>";
+
+  // --- effect sizes
+  h += "<h2>Effect sizes (wins vs losses)</h2><p class='note'>Cohen's d with 95% CI from 1,000 match-level bootstraps. 'game' window = whole-game measure (outcome-contaminated).</p>"
+    + "<label>Role <select id='effRole'></select></label><div id='effects'></div>";
+
+  // --- lead model
+  h += "<h2>What creates a lead? (second model)</h2><p class='note'>Ridge regression of the 14-minute lead on early habits, standardised coefficients, 95% bootstrap CI over matches. R&sup2; is cross-validated.</p>"
+    + "<label>Role <select id='leadRole'></select></label><div id='lead'></div>";
+
+  // --- throws
+  h += "<h2>Giving back leads</h2><p class='note'>Role-rows that were ahead at 14:00. Descriptive only; rows of one match are not independent. Both death counts here are whole-game, so they are partly results of the game being lost (objective-costing deaths especially: a team that loses takes few buildings and objectives in return). Read as description, not advice.</p>";
+  h += table([["Group"], ["Rows", 1], ["Wins", 1], ["Win rate", 1], ["95% CI"]], D.throws.map(function (r) {
+    return [esc(r.grp) + (r.too_few ? " <span class='tag'>too few</span>" : ""), r.n, r.wins, pct(r.win_rate), pct(r.lo) + " to " + pct(r.hi)];
+  }));
+
+  // --- duel profile
+  h += "<h2>Your duels</h2><p class='note'>Strict 1v1 kills without tower damage. Expected win model (pooled, all players): P(win) = &sigma;(b0 + b1&middot;level diff + b2&middot;gold diff/1000). "
+    + "Score = wins above expected per duel. Rates are shown only for n &ge; 15; shrunk toward the pooled role rate with k = 10.</p>";
+  h += table([["Scope"], ["Duels", 1], ["Wins", 1], ["Expected", 1], ["Score / duel", 1], ["Shrunk rate", 1], ["Wilson 95%"]], D.duel_profile.map(function (r) {
+    if (!r.printable) return [esc(r.scope), r.n_duels, r.wins, f(r.expected_wins, 1), "<span class='grey'>too few</span>", "<span class='grey'>too few</span>", "<span class='grey'>n &lt; 15</span>"];
+    return [esc(r.scope), r.n_duels, r.wins, f(r.expected_wins, 1), f(r.score), pct(r.rate_shrunk), pct(r.wilson_lo) + " to " + pct(r.wilson_hi)];
+  }));
+  var dm = D.duel_model.map(function (r) { return r.term + " = " + f(r.value); }).join(", ");
+  h += "<p class='note'>Fitted: " + esc(dm) + "</p>";
+
+  // --- your layer
+  h += "<h2>Your layer: where you sit</h2><p class='note'>Your mean per feature, the percentile of that mean in the pooled same-role distribution (other players only), and 80% bootstrap interval over your games. "
+    + "Priority = |standardised coefficient| &times; your gap below the pooled mean (SD units). Roles with fewer than 20 of your games show no priority.</p>"
+    + "<div id='mine'></div>";
+
+  // --- archetypes
+  h += "<h2>Archetypes</h2><p class='note'>Average percentile within role, 80% bootstrap interval over your games. Label shows only if the whole interval is above 60 (leans) or below 40 (rarely). Archetypes describe how you play, not whether it wins.</p>";
+  h += table([["Archetype"], ["Score", 1], ["Interval"], ["n", 1], ["Label"], ["Features"], ["Caveat"]], D.archetypes.map(function (r) {
+    var bar = "<div class='bar'><div class='z40' style='left:40%'></div><div class='z60' style='left:60%'></div><div class='iv' style='left:" + r.lo + "%;width:" + Math.max(1, r.hi - r.lo) + "%'></div><div class='mid' style='left:" + r.score + "%'></div></div>";
+    var lab = r.label.indexOf("not dist") === 0 ? "<span class='grey'>" + esc(r.label) + "</span>" : "<b>" + esc(r.label) + "</b>";
+    return [esc(r.archetype), f(r.score, 1), bar + "<small>" + f(r.lo, 1) + " to " + f(r.hi, 1) + "</small>", r.n, lab, esc(r.features), esc(r.caveat || "")];
+  }));
+  var sd = D.profile_stats.filter(function (r) { return r.stat === "lane_lead_sd"; })[0];
+  if (sd) h += "<p class='note'><b>lane_lead_sd</b> (consistency): " + f(sd.value, 0) + " gold. " + esc(sd.note) + "</p>";
+
+  // --- collinearity + notes
+  h += "<h2>Strongly correlated pairs (|rho| &gt; 0.7)</h2><p class='note'>Keep the more controllable of each pair, or merge. VIF is listed for the final model set.</p>";
+  h += table([["Role"], ["A"], ["B"], ["Spearman", 1]], D.correlations.map(function (r) { return [ROLE[r.role], esc(r.a), esc(r.b), f(r.rho, 2)]; }), true);
+  h += "<h2>Build notes</h2><ul>" + D.build_notes.map(function (r) { return "<li>" + esc(r.note) + "</li>"; }).join("") + "</ul>";
+  document.getElementById("app").innerHTML = h;
+
+  ["coefRole", "effRole", "leadRole"].forEach(function (id) {
+    var el = document.getElementById(id);
+    el.innerHTML = ROLES.map(function (r) { return "<option value='" + r + "'>" + ROLE[r] + "</option>"; }).join("");
+  });
+  function drawCoefs() {
+    var role = document.getElementById("coefRole").value, v = document.getElementById("coefVar").value;
+    var ms = D.model_summary.filter(function (r) { return r.role === role && r.variant === v; })[0];
+    var rs = D.model_coefs.filter(function (r) { return r.role === role && r.variant === v; });
+    var vif = {}; D.vif.filter(function (r) { return r.role === role; }).forEach(function (r) { vif[r.feature] = r.vif; });
+    document.getElementById("coefs").innerHTML = table([["Feature"], ["Avg in wins", 1], ["Avg in losses", 1], ["Std coef", 1], ["Selected %", 1], ["Sign agree %", 1], ["Stable"], ["|d| &ge; 0.3"], ["Claim"], ["VIF", 1]],
+      rs.map(function (r) { return [esc(r.feature), winCell(role, r.feature), lossCell(role, r.feature), f(r.coef_std), f(r.selected_pct, 0), f(r.sign_agree_pct, 0), yn(r.stable), yn(r.d_flag), yn(r.claim), v === "window14" ? f(vif[r.feature], 2) : "-"]; }))
+      + (ms ? "<p class='note'>Chosen C = " + ms.chosen_c + ", " + ms.n_rows + " rows from " + ms.n_matches + " matches. Calibration (5 bins, predicted vs observed): "
+      + D.calibration.filter(function (r) { return r.role === role && r.variant === v; }).map(function (r) { return f(r.mean_pred, 2) + " vs " + f(r.obs_rate, 2) + " (n=" + r.n + ")"; }).join("; ") + "</p>" : "");
+  }
+  function drawEff() {
+    var role = document.getElementById("effRole").value;
+    var rs = D.effect_sizes.filter(function (r) { return r.role === role; }).sort(function (a, b) { return Math.abs(b.d) - Math.abs(a.d); });
+    document.getElementById("effects").innerHTML = table([["Feature"], ["Simple result"], ["Tier"], ["Window"], ["d", 1], ["95% CI", 1], ["r", 1], ["AUC", 1], ["AUC 95% CI", 1], ["|d| &ge; 0.3"], ["In model"]],
+      rs.map(function (r) { return [esc(r.feature), resultCell(role, r.feature), r.tier, r.window === "game" ? "<span class='bad'>game</span>" : "14", f(r.d, 2), f(r.d_lo, 2) + " to " + f(r.d_hi, 2), f(r.r, 2), f(r.auc, 2), f(r.auc_lo, 2) + " to " + f(r.auc_hi, 2), yn(r.flag_d), yn(r.in_model)]; }), true);
+  }
+  function drawLead() {
+    var role = document.getElementById("leadRole").value;
+    var rs = D.lead_model.filter(function (r) { return r.role === role; });
+    document.getElementById("lead").innerHTML = table([["Habit"], ["Avg in wins", 1], ["Avg in losses", 1], ["Std coef", 1], ["95% CI", 1]], rs.map(function (r) {
+      var sig = (r.lo > 0 || r.hi < 0);
+      return [esc(r.feature), winCell(role, r.feature), lossCell(role, r.feature), (sig ? "<b>" : "") + f(r.coef_std, 2) + (sig ? "</b>" : ""), f(r.lo, 2) + " to " + f(r.hi, 2)];
+    })) + (rs.length ? "<p class='note'>Cross-validated R&sup2; = " + f(rs[0].r2_cv, 2) + " on " + rs[0].n_rows + " rows. Bold = CI excludes 0.</p>" : "");
+  }
+  function drawMine() {
+    var html = "";
+    ROLES.forEach(function (role) {
+      var rs = D.my_layer.filter(function (r) { return r.role === role; });
+      if (!rs.length) return;
+      var few = rs[0].too_few;
+      html += "<h3>" + ROLE[role] + " <span class='grey'>(" + rs[0].my_n + " of your games" + (few ? ", too few for priorities" : "") + ")</span></h3>";
+      var top = few ? [] : rs.slice().sort(function (a, b) { return b.priority - a.priority; }).filter(function (r) { return r.priority > 0; }).slice(0, 3).map(function (r) { return r.feature; });
+      html += table([["Feature"], ["Avg in wins", 1], ["Avg in losses", 1], ["Your mean", 1], ["80% interval", 1], ["Pooled mean", 1], ["Percentile", 1], ["Gap (SD)", 1], ["Priority", 1], ["Status"]], rs.map(function (r) {
+        var status = r.validated ? "<span class='good'>validated</span>" : "<span class='grey'>exploratory</span>";
+        var isTop = top.indexOf(r.feature) >= 0;
+        return [esc(r.feature) + (isTop ? " <span class='tag'>top 3</span>" : ""), winCell(role, r.feature), lossCell(role, r.feature), f(r.my_mean, 2), f(r.my_lo, 2) + " to " + f(r.my_hi, 2), f(r.pooled_mean, 2), f(r.percentile, 0), f(r.gap_sd, 2), few ? "-" : f(r.priority, 3), status];
+      }));
+    });
+    document.getElementById("mine").innerHTML = html + "<p class='note'>Only features marked validated earn a coaching claim; exploratory means it did not survive steps 2, 5 and 6 together.</p>";
+  }
+  document.getElementById("coefRole").onchange = drawCoefs; document.getElementById("coefVar").onchange = drawCoefs;
+  document.getElementById("effRole").onchange = drawEff; document.getElementById("leadRole").onchange = drawLead;
+  drawCoefs(); drawEff(); drawLead(); drawMine();
+}
+
+fetch("/api/features").then(function (r) { return r.json().then(function (j) { return {ok: r.ok, j: j}; }); }).then(function (x) {
+  if (!x.ok) { var e = document.getElementById("err"); e.style.display = "block"; e.textContent = x.j.error; document.getElementById("app").textContent = ""; return; }
+  D = x.j; render();
+});
+</script>
+</body>
+</html>

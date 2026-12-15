@@ -61,7 +61,7 @@ def load_duel_rows(db, game_rows):
     """
     Two perspective rows per strict duel (tower_assisted = 0):
       winner: y = 1, level_diff, gold_diff        loser: y = 0, negated diffs
-    Returns list of dicts with match_id, event_index, role, is_me, y, level_diff, gold_per_1000.
+    Returns list of dicts with match_id, pid, event_index, role, is_me, y, level_diff, gold_per_1000.
     Rows whose player has no usable role are dropped.
     """
     info = {}
@@ -70,7 +70,7 @@ def load_duel_rows(db, game_rows):
     out = []
     kept = 0
     dropped = 0
-    for d in db.execute("SELECT match_id, event_index, winner_id, loser_id, level_diff, gold_diff "
+    for d in db.execute("SELECT match_id, event_index, timestamp_ms, winner_id, loser_id, level_diff, gold_diff "
                         "FROM duels_v2 WHERE tower_assisted = 0"):
         for pid, y, sign in [(d["winner_id"], 1, 1), (d["loser_id"], 0, -1)]:
             key = (d["match_id"], pid)
@@ -78,7 +78,8 @@ def load_duel_rows(db, game_rows):
                 dropped += 1
                 continue
             role, is_me = info[key]
-            out.append({"match_id": d["match_id"], "event_index": d["event_index"], "role": role,
+            out.append({"match_id": d["match_id"], "pid": pid, "event_index": d["event_index"],
+                        "ts": d["timestamp_ms"], "role": role,
                         "is_me": is_me, "y": y,
                         "level_diff": sign * (d["level_diff"] or 0),
                         "gold_per_1000": sign * (d["gold_diff"] or 0) / 1000.0})

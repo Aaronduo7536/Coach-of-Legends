@@ -97,7 +97,9 @@ def collect(game_rows, opponents):
             used = None
             if hit == 1:
                 used = 1 if involved_in_kill(mk, g["participant_id"], t_me) else 0
-            out.append({"role": g["team_position"], "is_me": g["is_me"], "spike": spike, "hit": hit, "used": used})
+            known = [t for t in (t_me, t_opp) if t is not None]
+            out.append({"role": g["team_position"], "is_me": g["is_me"], "spike": spike, "hit": hit, "used": used,
+                        "match_id": g["match_id"], "pid": g["participant_id"], "t": min(known)})
     return out
 
 
@@ -115,6 +117,34 @@ def rates(events):
     used = sum(e["used"] for e in used_events)
     return {"n": n, "hits": hits, "hit": hits / float(n) if n else 0.0,
             "n_hit": len(used_events), "used": used, "use": used / float(len(used_events)) if used_events else 0.0}
+
+
+LEVEL_SPIKES = ["Level 2", "Level 3", "Level 6"]
+
+
+def per_game_metrics(game_rows, db, **kwargs):
+    """
+    Per-game metrics of this module: {metric: {(match_id, pid): value}}.
+      spike_first  share of levels 2, 3 and 6 reached before the lane opponent, counting only spikes decided before
+                   14:00                                                                       (direction +1)
+    Games with none of those levels decided (ties or missing data) are absent.
+    """
+    events = collect(game_rows, load_opponents(db))
+    hits = {}
+    counts = {}
+    for e in events:
+        if e["spike"] not in LEVEL_SPIKES:
+            continue
+        if e["t"] >= 14 * 60000:
+            continue                      # Takeaways are minute-14 only: a spike decided later does not count
+        key = (e["match_id"], e["pid"])
+        hits[key] = hits.get(key, 0) + e["hit"]
+        counts[key] = counts.get(key, 0) + 1
+    out = {}
+    for key in counts:
+        out[key] = hits[key] / float(counts[key])
+    say("per-game spike metric for %d player-games" % len(out))
+    return {"spike_first": out}
 
 
 def build_cards(game_rows, events, other_cards):

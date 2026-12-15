@@ -44,6 +44,30 @@ def comfort_caveat(db):
             "at this sample size." % (row[0], row[1], row[2], " crossing 0" if row[1] <= 0 <= row[2] else ""))
 
 
+def per_game_metrics(game_rows, db=None, **kwargs):
+    """
+    Per-game metrics of this module: {metric: {(match_id, pid): value}}.  Only MY games exist (no pooled rows).
+      champ_top3  1 if the game was on one of my 3 most-played champions in that role, else 0   (direction +1)
+    """
+    out = {}
+    for role in D.ROLES:
+        mine = [g for g in game_rows if g["is_me"] == 1 and g["team_position"] == role]
+        counts = {}
+        for g in mine:
+            counts[g["champion_name"]] = counts.get(g["champion_name"], 0) + 1
+        ordered = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)
+        top = set()
+        for name, n in ordered[:3]:
+            top.add(name)
+        for g in mine:
+            if g["champion_name"] in top:
+                out[(g["match_id"], g["participant_id"])] = 1.0
+            else:
+                out[(g["match_id"], g["participant_id"])] = 0.0
+    say("per-game champ_top3 for %d games" % len(out))
+    return {"champ_top3": out}
+
+
 def build_cards(game_rows, comfort_note):
     cards = []
     for role in ["ALL"] + D.ROLES:

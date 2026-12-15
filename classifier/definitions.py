@@ -38,6 +38,7 @@ BOOT_LO = 10                  # 80% interval
 BOOT_HI = 90
 N_FOLDS = 5
 RANDOM_SEED = 42
+EXCLUDED_MATCHES = set()      # matches left out of a run (the stability check removes my newest games)
 
 # ---- duels ----------------------------------------------------------------
 SELECTION_PP_CUTOFF = 5.0     # percentage points
@@ -68,7 +69,110 @@ GOOD_DIRECTION = {
     "plates_14": 1, "early_takedowns_14": 1, "roam_takedowns_14": 1, "tp_impact_14": 1,
     "wards_placed_14": 1, "ward_kills_14": 1,
     "duel_score_shrunk_14": 1,
+    "duel_selection_14": 1, "duel_execution_14": 1,
+    "death_cost_14": -1, "holding_gold_deaths_14": -1,
+    "lead_conversion": 1,
+    "objective_presence_14": 1, "objective_dead_14": -1,
+    "spike_first": 1,
+    "session_after_loss": 1, "champ_top3": 1,
 }
+
+# Per-game metrics that can reach Takeaways (one value per player-game).  Takeaways are minute-14 only, so every
+# entry has window <= 14 (the window is in minutes; 0 = known before the game starts).  Fields:
+#   module        which module computes it (per_game_metrics)
+#   direction     good direction (same number as GOOD_DIRECTION)
+#   pooled        True: other players have the metric too (z / d / validation use the pool)
+#                 False: only my games have it (own win-rate difference in pp, never validated)
+#   outcome_like  True: the metric partly reflects winning, so validation needs the incremental test
+#   contains_outcome  True: the metric is built from the win label itself; its d is mechanical, so it can never be
+#                 validated and never takes a slot (it stays in the audit)
+#   kappa         weight; outcome_like metrics are raised to 1.0 only when validated (incl. the incremental test)
+#   general       name of the cross-role (general) feature the column feeds
+#   events / events_name   a count column shown next to the games count (e.g. n_duels)
+#   display       how the number shown in text is computed when it is not the mean of the per-game values:
+#                 sum(num column) / sum(den column) + offset, pooled over all events
+METRIC_INFO = {
+    "duel_selection_14": {"module": "duels", "direction": 1, "pooled": True, "outcome_like": True,
+                          "contains_outcome": False, "kappa": KAPPA_HABIT, "general": "duel_selection", "window": 14,
+                          "events": "duel_n_14", "events_name": "n_duels",
+                          "display": {"num": "duel_p_14", "den": "duel_n_14", "offset": -0.5}},
+    "duel_execution_14": {"module": "duels", "direction": 1, "pooled": True, "outcome_like": False,
+                          "contains_outcome": False, "kappa": KAPPA_HABIT, "general": "duel_execution", "window": 14,
+                          "events": "duel_n_14", "events_name": "n_duels",
+                          "display": {"num": "duel_resid_14", "den": "duel_n_14", "offset": 0.0}},
+    "death_cost_14": {"module": "death_cost", "direction": -1, "pooled": True, "outcome_like": False,
+                      "contains_outcome": False, "kappa": KAPPA_HABIT, "general": "death_cost", "window": 14},
+    "holding_gold_deaths_14": {"module": "death_cost", "direction": -1, "pooled": True, "outcome_like": False,
+                               "contains_outcome": False, "kappa": KAPPA_HABIT, "general": "holding_gold_deaths",
+                               "window": 14},
+    "lead_conversion": {"module": "lead_conversion", "direction": 1, "pooled": True, "outcome_like": True,
+                        "contains_outcome": True, "kappa": KAPPA_OUTCOME, "general": "lead_conversion", "window": 14},
+    "objective_presence_14": {"module": "objectives", "direction": 1, "pooled": True, "outcome_like": True,
+                              "contains_outcome": False, "kappa": KAPPA_MODULE, "general": "objective_presence",
+                              "window": 14},
+    "objective_dead_14": {"module": "objectives", "direction": -1, "pooled": True, "outcome_like": True,
+                          "contains_outcome": False, "kappa": KAPPA_MODULE, "general": "objective_dead", "window": 14},
+    "spike_first": {"module": "spikes", "direction": 1, "pooled": True, "outcome_like": False,
+                    "contains_outcome": False, "kappa": KAPPA_MODULE, "general": "spike_first", "window": 14},
+    "session_after_loss": {"module": "session_tilt", "direction": 1, "pooled": False, "outcome_like": False,
+                           "contains_outcome": False, "kappa": KAPPA_MODULE, "general": "session_after_loss",
+                           "window": 0},
+    "champ_top3": {"module": "champ_pool", "direction": 1, "pooled": False, "outcome_like": False,
+                   "contains_outcome": False, "kappa": KAPPA_MODULE, "general": "champ_top3", "window": 0},
+}
+# Descriptive per-game metrics (20 / 25 minute windows and plain-sum variants): computed with the same pipeline so the
+# audit keeps their validation columns for reference, but they are NEVER takeaway candidates.
+COMPARISON_METRICS = {
+    "fight_impact_20": {"module": "fights", "direction": 1, "outcome_like": True, "window": 20},
+    "fight_impact_20_sum": {"module": "fights", "direction": 1, "outcome_like": True, "window": 20},
+    "death_cost_25": {"module": "death_cost", "direction": -1, "outcome_like": False, "window": 25},
+    "holding_gold_deaths_25": {"module": "death_cost", "direction": -1, "outcome_like": False, "window": 25},
+    "objective_presence_25": {"module": "objectives", "direction": 1, "outcome_like": True, "window": 25},
+    "objective_dead_25": {"module": "objectives", "direction": -1, "outcome_like": True, "window": 25},
+}
+REDUNDANT_D = 0.15        # |d_inc| below this (or a CI containing 0) = "explained by the 14-minute lead"
+
+# Concepts: Takeaways show at most one item per concept in each group (see takeaways.fill_slots).
+CONCEPTS = {
+    "deaths": ["early_deaths_14", "gank_deaths_14", "death_cost_14", "holding_gold_deaths_14", "objective_dead_14",
+               "objective_costing_deaths_14"],
+    "lead": ["lane_lead_14", "bot_lead_14", "jg_gold_diff_14", "duel_selection_14", "plates_14"],
+    "farm": ["cs_10", "jg_cs_10"],
+    "dueling": ["duel_execution_14"],
+    "objectives": ["objective_presence_14"],
+    "spikes": ["spike_first"],
+    "pressure": ["early_takedowns_14", "roam_takedowns_14", "tp_impact_14"],
+    "session": ["session_after_loss"],
+    "champs": ["champ_top3"],
+}
+FEATURE_CONCEPT = {}
+for _concept in CONCEPTS:
+    for _feature in CONCEPTS[_concept]:
+        FEATURE_CONCEPT[_feature] = _concept
+
+
+def concept_of(feature):
+    """Concept of a feature; a feature without one is its own concept (never capped)."""
+    return FEATURE_CONCEPT.get(feature, feature)
+
+
+# Which module a feature belongs to (features not listed here belong to "profile" / "general").
+FEATURE_MODULE = {}
+for _name in METRIC_INFO:
+    FEATURE_MODULE[_name] = METRIC_INFO[_name]["module"]
+
+# Features that another module already covers.  One shared check (is_deduped) is used by every module.
+DEDUPED_FEATURES = {"duel_score_shrunk_14": "duels are covered by the duels module"}
+
+
+def is_deduped(feature):
+    return feature in DEDUPED_FEATURES
+
+
+def module_of(feature, default):
+    if feature in FEATURE_MODULE:
+        return FEATURE_MODULE[feature]
+    return default
 
 # Features that are style traits: they get a card but never reach Takeaways.
 STYLE_FEATURES = set(["wards_placed_14", "ward_kills_14"])
@@ -119,6 +223,8 @@ FEATURE_CARD_NAME = {
     ("ward_kills_14", "weakness"): "Rarely clears wards",
     ("duel_score_shrunk_14", "strength"): "Wins early duels",
     ("duel_score_shrunk_14", "weakness"): "Loses early duels",
+    ("fight_impact_20", "strength"): "Wins the fights you join",
+    ("fight_impact_20", "weakness"): "Loses the fights you join",
 }
 
 # Plain-English units for the text templates.
@@ -132,6 +238,7 @@ FEATURE_UNIT = {
     "lane_lead_14": "lane lead", "bot_lead_14": "gold lead in bot lane",
     "jg_gold_diff_14": "gold lead vs the enemy jungler",
     "duel_score_shrunk_14": "early duel score",
+    "fight_impact_20": "fights won above expected before 20 minutes",
 }
 
 # ---- shared event definitions (modules 4-9) --------------------------------
@@ -148,4 +255,5 @@ BASE_RESPAWN = [10, 10, 12, 12, 14, 16, 20, 25, 28, 32.5, 35, 37.5, 40, 42.5, 45
 TIME_INCREASE_PER_MIN = 0.0085
 MIN_SESSIONS = 10
 MIN_FIGHTS_PRESENT = 40
+FIGHT_WINDOW_MIN = 20          # takeaway fight metric only uses fights that start before this minute
 BENCH_MIN_GAMES = 8

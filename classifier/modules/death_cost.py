@@ -113,6 +113,7 @@ def build_death_rows(game_rows, features_db):
             timer = E.respawn_seconds(level, minute)
             out.append({
                 "match_id": match_id, "pid": pid, "role": victim["team_position"], "is_me": victim["is_me"],
+                "minute": minute,
                 "bucket": bucket_for(holding, solo, is_gank, in_fight),
                 "cost": death_cost(k["bounty"], timer, gpm, xpm, obj_value),
                 "obj_loss": 1 if obj_loss else 0})
@@ -135,6 +136,34 @@ def per_game_counts(game_rows, deaths):
         rec["obj"] += d["obj_loss"]
         rec["buckets"][d["bucket"]] += 1
     return games
+
+
+def per_game_metrics(game_rows, db, **kwargs):
+    """
+    Per-game metrics of this module: {metric: {(match_id, pid): value}}, for every eligible player-game (zero-filled).
+    Takeaway versions use deaths before 14:00:
+      death_cost_14             total death cost of the deaths before 14:00                 (good direction -1)
+      holding_gold_deaths_14    deaths before 14:00 while holding >= 1000 gold              (good direction -1)
+    Descriptive versions (audit / cards only, never takeaways) use deaths before 25:00: death_cost_25,
+    holding_gold_deaths_25.
+    """
+    deaths = build_death_rows(game_rows, db)
+    early = []
+    for d in deaths:
+        if d["minute"] < D.GANK_BEFORE_MIN:
+            early.append(d)
+    out = {}
+    for suffix, rows in [("14", early), ("25", deaths)]:
+        games = per_game_counts(game_rows, rows)
+        cost = {}
+        holding = {}
+        for key in games:
+            cost[key] = games[key]["cost"]
+            holding[key] = float(games[key]["buckets"]["Holding gold"])
+        out["death_cost_" + suffix] = cost
+        out["holding_gold_deaths_" + suffix] = holding
+        say("per-game death metrics (%s) for %d player-games" % (suffix, len(games)))
+    return out
 
 
 def decide_label(pos, my_cost, pooled_cost, shares, top_bucket, obj_ratio, obj_pooled, obj_z):

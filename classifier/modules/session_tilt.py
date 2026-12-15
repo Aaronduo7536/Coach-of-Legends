@@ -90,7 +90,7 @@ def session_label(b, null_lo, null_hi, n_sessions):
     if n_sessions < D.MIN_SESSIONS:
         return "Not enough sessions"
     if b[1] < null_lo[1] or b[2] < null_lo[2]:
-        return "Tilts after losses"
+        return "Wins less after a loss"
     if b[0] < null_lo[0]:
         return "Late-session fade"
     return "Steady"
@@ -101,6 +101,52 @@ def win_rate_row(name, wins, n):
     if n == 0:
         return [name, 0, None, None, None]
     return [name, n, C.r(wins / n * 100), C.r(lo * 100), C.r(hi * 100)]
+
+
+def load_sessions(db):
+    """My sessions (lists of game dicts in play order); every game I played, excluding any left out of this run."""
+    all_mine = []
+    for r in db.execute("SELECT match_id, is_me, win, game_start, game_duration FROM player_game_features WHERE is_me = 1"):
+        if r["match_id"] in D.EXCLUDED_MATCHES:
+            continue
+        all_mine.append(dict(r))
+    games = []
+    for g in all_mine:
+        if g["game_start"] is None or g["game_duration"] is None:
+            continue
+        games.append({"match_id": g["match_id"], "start_ms": g["game_start"],
+                      "end_ms": g["game_start"] + g["game_duration"] * 1000, "win": g["win"]})
+    games.sort(key=lambda x: x["start_ms"])
+    return split_sessions(games)
+
+
+def per_game_metrics(game_rows, db, **kwargs):
+    """
+    Per-game metrics of this module: {metric: {(match_id, pid): value}}.  Only MY games exist (no pooled rows).
+      session_after_loss  win - my overall win rate, for games played right after a loss in the same session
+                          (good direction +1); every other game is absent.
+    """
+    sessions = load_sessions(db)
+    games = []
+    for s in sessions:
+        games = games + s
+    if len(games) == 0:
+        return {"session_after_loss": {}}
+    overall = sum(g["win"] for g in games) / float(len(games))
+    pid_of = {}
+    for g in game_rows:
+        if g["is_me"] == 1:
+            pid_of[g["match_id"]] = g["participant_id"]
+    out = {}
+    for session in sessions:
+        for i in range(1, len(session)):
+            if session[i - 1]["win"] != 0:
+                continue
+            match_id = session[i]["match_id"]
+            if match_id in pid_of:
+                out[(match_id, pid_of[match_id])] = session[i]["win"] - overall
+    say("per-game session metric for %d games after a loss (overall win rate %.3f)" % (len(out), overall))
+    return {"session_after_loss": out}
 
 
 def build_cards(game_rows):
@@ -166,8 +212,8 @@ def build_cards(game_rows):
             cap = k - 1 if k > 1 else 1
             break
     rule = "No session rule needed."
-    if label == "Tilts after losses":
-        rule = "Stop after 2 losses in a row."
+    if label == "Wins less after a loss":
+        rule = "Consider stopping after 2 losses in a row."
     elif label == "Late-session fade":
         rule = "Cap sessions at %d games." % cap
 
@@ -178,7 +224,7 @@ def build_cards(game_rows):
         "Shuffled-order 2.5th percentiles: %s." % ", ".join("%+.2f" % v for v in null_lo),
         rule,
     ]
-    confidence = "confirmed" if label in ("Tilts after losses", "Late-session fade") else "confirmed"
+    confidence = "confirmed" if label in ("Wins less after a loss", "Late-session fade") else "confirmed"
     key_value = C.r(after["after a loss"][0] / float(after["after a loss"][1]) * 100 if after["after a loss"][1] else 0.0)
     card = C.make_card(
         MODULE, "ALL", label, confidence, headline_for(label), "Win % after a loss", key_value, "%",
@@ -187,13 +233,13 @@ def build_cards(game_rows):
         ["Uses only your games, all roles together. Sessions are runs of games with under 60 minutes between games.",
          "Significance comes from shuffling the order of results inside each session 1,000 times, not from a formula.",
          "Win rates by game number have wide intervals; treat small gaps as noise."])
-    card["session_rule"] = rule if label in ("Tilts after losses", "Late-session fade") else None
+    card["session_rule"] = rule if label in ("Wins less after a loss", "Late-session fade") else None
     return [card]
 
 
 def headline_for(label):
     return {
-        "Tilts after losses": "Your win rate drops after a loss more than shuffled results would explain.",
+        "Wins less after a loss": "You tend to win less in the game right after a loss (more than shuffled results would explain).",
         "Late-session fade": "Your win rate drops the longer a session runs.",
         "Steady": "Your results do not change with losses or session length beyond chance.",
         "Not enough sessions": "Not enough long sessions yet.",
@@ -209,6 +255,8 @@ def run(role=None, db=None, game_rows=None, status=None, **kwargs):
     # sessions need every game you played, including ones without a usable lane opponent
     all_mine = []
     for r in db.execute("SELECT match_id, is_me, win, game_start, game_duration FROM player_game_features WHERE is_me = 1"):
+        if r["match_id"] in D.EXCLUDED_MATCHES:
+            continue
         all_mine.append(dict(r))
     cards = build_cards(all_mine)
     if own:

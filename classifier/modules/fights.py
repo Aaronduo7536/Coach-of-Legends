@@ -7,6 +7,12 @@ A fight is a cluster of 3+ kills (already built).  A team wins a fight when it g
 Pooled model:  p_f = sigmoid(b * team_gold_diff_at_start / 1000)  (no intercept: fights are symmetric)
   Impact = mean(y - p | you present) - mean(y - p | your team fought without you)
 z comes from a bootstrap over matches: SE = standard deviation of Impact over resamples.
+
+The cards above are descriptive (whole game).  What feeds Takeaways is the leak-safe per-game metric
+`fight_impact_20`: for each player-game, the sum of (won - p_f) over the team fights that START before 20:00 and that
+the player was in, divided by (n_fights + 3).  per_game_metrics() returns it for every player (mine and the pool), so
+the ordinary z / d / validation / cross-role math treats it like any other feature.  Fights are approximate: a fight is
+a cluster of 3+ kills.
 """
 
 import numpy as np
@@ -41,8 +47,11 @@ def team_of(pid):
     return 100 if pid <= 5 else 200
 
 
-def build_team_fight_rows(wanted_matches):
-    """One row per (fight, team) with a clear winner and at least one player of that team involved."""
+def build_team_fight_rows(wanted_matches, max_start_ms=None):
+    """
+    One row per (fight, team) with a clear winner and at least one player of that team involved.
+    max_start_ms: when given, only fights that start before this time (the takeaway metric uses 20:00).
+    """
     fights = E.load_fights()
     kills = E.load_kills()
     gold = E.load_team_gold()
@@ -50,6 +59,8 @@ def build_team_fight_rows(wanted_matches):
     for match_id in wanted_matches:
         match_kills = kills.get(match_id, [])
         for f in fights.get(match_id, []):
+            if max_start_ms is not None and f["start"] >= max_start_ms:
+                continue
             tally = {100: 0, 200: 0}
             for k in match_kills:
                 if k["ts"] < f["start"]:
@@ -72,6 +83,52 @@ def build_team_fight_rows(wanted_matches):
                              "y": 1 if tally[team] > tally[100 if team == 200 else 200] else 0,
                              "x": diff / 1000.0})
     return rows
+
+
+SHRINK_FIGHTS = 3          # fight_impact_20 = sum(y - p) / (n_fights + 3): few fights pull the value toward 0
+
+
+def per_game_metrics(game_rows, db=None, **kwargs):
+    """
+    Per-game metrics of this module: {metric: {(match_id, pid): value}}.
+      fight_impact_20      = sum over the player's team fights that START before 20:00 of (won - p), divided by
+                             (n_fights + 3).  Games with no such fight are absent.
+      fight_impact_20_sum  = the plain sum (audit comparison only, never a candidate)
+    """
+    limit_ms = D.FIGHT_WINDOW_MIN * 60 * 1000
+    wanted = sorted(set(g["match_id"] for g in game_rows))
+    rows = build_team_fight_rows(wanted, limit_ms)
+    say("fight_impact_20: %d team-fight rows before %d:00" % (len(rows), D.FIGHT_WINDOW_MIN))
+    my_team = {}
+    for g in game_rows:
+        if g["is_me"] == 1:
+            my_team[g["match_id"]] = g["team_id"]
+    X = []
+    y = []
+    groups = []
+    is_me = []
+    for r in rows:
+        X.append([r["x"]])
+        y.append(r["y"])
+        groups.append(r["match_id"])
+        if my_team.get(r["match_id"]) == r["team"]:
+            is_me.append(1)
+        else:
+            is_me.append(0)
+    p = T.cross_fit_expected(X, y, groups, is_me, fit_intercept=False)
+    sums = {}
+    counts = {}
+    for i in range(len(rows)):
+        resid = rows[i]["y"] - p[i]
+        for pid in rows[i]["members"]:
+            key = (rows[i]["match_id"], pid)
+            sums[key] = sums.get(key, 0.0) + resid
+            counts[key] = counts.get(key, 0) + 1
+    shrunk = {}
+    for key in sums:
+        shrunk[key] = sums[key] / (counts[key] + SHRINK_FIGHTS)
+    say("fight_impact_20: %d player-games have a value" % len(shrunk))
+    return {"fight_impact_20": shrunk, "fight_impact_20_sum": sums}
 
 
 def impact_from(recs):
@@ -171,7 +228,7 @@ def build_cards(game_rows):
         say("%s: present %d absent %d impact %+.3f se %.3f z %.2f -> %s" % (role, n_present, n_absent, impact, se, z, label))
         rows = [["With you", n_present, C.r(present_resid * 100, 1)],
                 ["Without you", n_absent, C.r(absent_resid * 100, 1)],
-                ["Impact (pp)", n_present + n_absent, C.r(impact * 100, 1)],
+                ["Impact (pp, descriptive, whole game)", n_present + n_absent, C.r(impact * 100, 1)],
                 ["z (bootstrap over matches)", None, C.r(z, 2)]]
         why = [
             "Your team won %+.1f points more than expected in fights you were in, and %+.1f in fights without you." % (
@@ -179,17 +236,18 @@ def build_cards(game_rows):
             "That is an impact of %+.1f points (z = %.2f) over %d fights with you and %d without." % (
                 impact * 100, z, n_present, n_absent),
         ]
-        inputs = C.direct_inputs("fight_impact", role, impact * 100, p_bad, role_games.get(role, len(mine)), n_present, confidence,
-                                 present_resid * 100, absent_resid * 100, validated=False)
-        # not validated: being in a fight is partly a result of winning it, so it stays under Watch
+        # whole-game impact is descriptive only: being in a fight late is partly a result of winning, so it never
+        # goes into takeaway_inputs.  The takeaway metric is fight_impact_20 (see attach_metric).
         cards.append(C.make_card(
-            MODULE, role, label, confidence, headline_for(label), "Impact", C.r(impact * 100), "pp",
+            MODULE, role, label, confidence, headline_for(label), "Impact (descriptive, whole game)", C.r(impact * 100), "pp",
             ["Group", "Fights", "Won above expected (pp)"], rows, why,
             ["\\text{Impact} = \\frac{\\sum_{present}(y_f - p_f)}{n_{present}} - \\frac{\\sum_{absent}(y_f - p_f)}{n_{absent}}"],
             ["Fights are clusters of 3+ kills within 15 s and 2,500 units; 'in the fight' means a kill, death or assist.",
              "Being in more winning fights can also mean you were there because the fight was already going well.",
-             "Five roles are tested together, so a full label needs |z| >= %.2f." % D.Z_BONFERRONI_5],
-            takeaway_inputs=inputs))
+             "Five roles are tested together, so a full label needs |z| >= %.2f." % D.Z_BONFERRONI_5,
+             "Descriptive (whole game): it is not used for Takeaways. Takeaways use fights that start before %d:00."
+             % D.FIGHT_WINDOW_MIN],
+            takeaway_inputs=None))
     return cards
 
 

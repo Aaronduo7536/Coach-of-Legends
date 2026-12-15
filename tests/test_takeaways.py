@@ -85,14 +85,14 @@ def synthetic_rows(spec):
     for role in spec:
         n_games, zs = spec[role]
         for i in range(40):
-            row = {"team_position": role, "is_me": 0, "win": i % 2}
+            row = {"team_position": role, "is_me": 0, "win": i % 2, "match_id": "pool-%s-%d" % (role, i)}
             for column in zs:
                 row[column] = 1.0 if i % 2 == 0 else -1.0
                 if column in ("lane_lead_14", "bot_lead_14", "jg_gold_diff_14"):
                     row["lead_primary"] = row[column]
             rows.append(row)
         for i in range(n_games):
-            row = {"team_position": role, "is_me": 1, "win": i % 2}
+            row = {"team_position": role, "is_me": 1, "win": i % 2, "match_id": "me-%s-%d" % (role, i)}
             for column in zs:
                 sign = D.GOOD_DIRECTION[column]
                 row[column] = sign * zs[column]
@@ -196,12 +196,179 @@ class SlotFilling(unittest.TestCase):
         self.assertEqual([c["feature"] for c in pros], ["con", "lik"])
 
     def test_tiers(self):
-        base = {"validated": True, "conf": 0.9, "delta_wr": 2.0, "z": 0.5, "n": 30}
+        base = {"validated": True, "conf": 0.9, "delta_wr": 2.0, "z": 0.5, "n": 30, "conf_method": "match_bootstrap"}
         self.assertEqual(K.assign_tier(dict(base)), "confirmed")
+        # only the match-level bootstrap can confirm
+        self.assertEqual(K.assign_tier(dict(base, conf_method="placeholder")), "likely")
+        self.assertEqual(K.assign_tier(dict(base, conf_method="legacy_p_bad")), "likely")
         self.assertEqual(K.assign_tier(dict(base, validated=False)), "likely")
         self.assertEqual(K.assign_tier(dict(base, validated=False, conf=0.5)), "relative")
         self.assertIsNone(K.assign_tier(dict(base, validated=False, conf=0.5, n=10)))
         self.assertEqual(K.assign_tier(dict(base, delta_wr=0.5, conf=0.7)), "likely")
+
+
+class Step2And3(unittest.TestCase):
+    """No module special cases, one shared bootstrap over matches."""
+
+    def test_no_duel_special_case_left_in_takeaways(self):
+        import re
+        import inspect
+        source = inspect.getsource(K)
+        self.assertIsNone(re.search(r'module"\]\s*==\s*"duels"', source))
+        self.assertIsNone(re.search(r'startswith\("duel', source))
+        self.assertNotIn("duel_text_fields", source)
+        self.assertEqual(D.GOOD_DIRECTION["duel_selection_14"], 1)
+        self.assertEqual(D.GOOD_DIRECTION["duel_execution_14"], 1)
+
+    def test_dedup_is_one_shared_function(self):
+        self.assertTrue(D.is_deduped("duel_score_shrunk_14"))
+        self.assertFalse(D.is_deduped("cs_10"))
+
+    def test_bootstrap_resamples_matches(self):
+        from classifier import stats_toolkit as T
+        with self.assertRaises(TypeError):
+            T.bootstrap_conf([0.5, 0.4, 0.6])           # a bare list has no match ids
+        self.assertEqual(T.RESAMPLE_UNIT, "match_id")
+        # a clearly positive set of games is confident, a symmetric one is not
+        self.assertGreater(T.bootstrap_conf({"m%d" % i: 1.0 + 0.01 * i for i in range(30)}), 0.99)
+        mixed = {}
+        for i in range(40):
+            mixed["m%d" % i] = 1.0 if i % 2 == 0 else -1.0
+        mixed["m_extra"] = 0.05
+        self.assertLess(T.bootstrap_conf(mixed), 0.9)
+
+    def test_duel_values_are_one_per_game_with_their_own_d(self):
+        from classifier.modules import duels
+        rows = []
+        p = []
+        for match in ["a", "b"]:
+            for k in range(5):
+                rows.append({"match_id": match, "pid": 3, "is_me": 1, "role": "TOP", "y": k % 2})
+                p.append(0.6)
+        got = duels.per_game_from_rows(rows, p)
+        self.assertEqual(sorted(got["duel_selection_14"]), [("a", 3), ("b", 3)])   # 10 duels, 2 games
+        self.assertAlmostEqual(got["duel_selection_14"][("a", 3)], 0.1)
+        self.assertEqual(got["duel_n_14"][("a", 3)], 5)
+        self.assertAlmostEqual(got["duel_execution_14"][("a", 3)], (2 - 3.0) / 5)
+        # only duels before the window count
+        for i in range(len(rows)):
+            rows[i]["ts"] = 5 * 60000 if i % 2 == 0 else 20 * 60000
+        early = duels.per_game_from_rows(rows, p, 14)
+        self.assertEqual(early["duel_n_14"][("a", 3)], 3)
+
+    def test_fight_rows_use_only_fights_before_the_window(self):
+        from classifier import events as E
+        from classifier.modules import fights
+        fake_fights = {"m1": [
+            {"id": 1, "start": 5 * 60000, "end": 5 * 60000 + 10000, "deaths": 3, "participants": [1, 2, 6]},
+            {"id": 2, "start": 25 * 60000, "end": 25 * 60000 + 10000, "deaths": 3, "participants": [1, 2, 6]}]}
+        fake_kills = {"m1": [{"ts": 5 * 60000 + 1000, "killer": 1}, {"ts": 5 * 60000 + 2000, "killer": 2},
+                             {"ts": 25 * 60000 + 1000, "killer": 1}, {"ts": 25 * 60000 + 2000, "killer": 2}]}
+        gold = {("m1", 100, 5): 500, ("m1", 200, 5): -500, ("m1", 100, 25): 500, ("m1", 200, 25): -500}
+        saved = dict(E._cache)
+        E._cache["fights"] = fake_fights
+        E._cache["kills"] = fake_kills
+        E._cache["team_gold"] = gold
+        try:
+            rows = fights.build_team_fight_rows(["m1"], D.FIGHT_WINDOW_MIN * 60000)
+            self.assertTrue(len(rows) > 0)
+            for r in rows:
+                self.assertEqual(r["fight_id"], 1)
+        finally:
+            E._cache.clear()
+            E._cache.update(saved)
+
+
+class ConceptCap(unittest.TestCase):
+    """At most one item per concept per group; a soft penalty halves the score of a concept already used."""
+
+    @staticmethod
+    def cand(feature, score, concept):
+        return {"feature": feature, "role": None, "zsign": 1, "tier": "confirmed", "score": score,
+                "is_general": True, "z_rel": 0.0, "concept": concept, "z": 1.0}
+
+    def test_hard_cap_one_per_concept(self):
+        cands = [self.cand("a", 9, "deaths"), self.cand("b", 8, "deaths"), self.cand("c", 1, "farm")]
+        got = K.fill_slots(cands, 1, 2, set(), lambda c: False, True, {})
+        self.assertEqual([c["feature"] for c in got], ["a", "c"])
+
+    def test_soft_penalty_uses_concepts_picked_in_other_groups(self):
+        cands = [self.cand("a", 6, "deaths"), self.cand("c", 4, "farm")]
+        got = K.fill_slots(cands, 1, 1, set(), lambda c: False, True, {"deaths": 1})   # deaths already used: 6 -> 3
+        self.assertEqual([c["feature"] for c in got], ["c"])
+
+    def test_concepts_cover_the_decided_features(self):
+        self.assertEqual(D.concept_of("duel_selection_14"), "lead")
+        self.assertEqual(D.concept_of("objective_dead_14"), "deaths")
+        self.assertEqual(D.concept_of("cs_10"), "farm")
+        self.assertEqual(D.concept_of("spike_first"), "spikes")
+
+    def test_redundant_metric_cannot_be_confirmed(self):
+        base = {"validated": True, "conf": 0.9, "delta_wr": 2.0, "z": 0.5, "n": 30, "conf_method": "match_bootstrap"}
+        self.assertEqual(K.assign_tier(dict(base)), "confirmed")
+        self.assertEqual(K.assign_tier(dict(base, redundant=True)), "likely")
+
+
+class ValidationGate(unittest.TestCase):
+    """incremental_d and validate_metric on synthetic data with a known answer."""
+
+    @staticmethod
+    def make(effect, gold_effect, n_matches=300, seed=3):
+        import numpy as np
+        rng = np.random.default_rng(seed)
+        metric = {}
+        wins = {}
+        golds = {}
+        starts = {}
+        for m in range(n_matches):
+            starts["m%d" % m] = m
+            for pid in (1, 2):
+                key = ("m%d" % m, pid)
+                win = int(rng.random() < 0.5)
+                gold = float(rng.normal())
+                wins[key] = win
+                golds[key] = gold
+                metric[key] = effect * win + gold_effect * gold + float(rng.normal())
+        return metric, golds, wins, starts
+
+    def test_real_effect_is_validated(self):
+        from classifier import stats_toolkit as T
+        metric, golds, wins, starts = self.make(0.6, 0.3)
+        result = T.validate_metric(metric, golds, wins, starts, 1, True)
+        self.assertTrue(result["ci"] and result["null"] and result["time"] and result["inc"])
+        self.assertTrue(result["validated"])
+
+    def test_wrong_direction_is_not_validated(self):
+        from classifier import stats_toolkit as T
+        metric, golds, wins, starts = self.make(0.6, 0.3)
+        result = T.validate_metric(metric, golds, wins, starts, -1, False)
+        self.assertFalse(result["ci"])
+        self.assertFalse(result["validated"])
+
+    def test_noise_is_not_validated(self):
+        from classifier import stats_toolkit as T
+        metric, golds, wins, starts = self.make(0.0, 0.3)
+        result = T.validate_metric(metric, golds, wins, starts, 1, False)
+        self.assertFalse(result["validated"])
+
+    def test_metric_that_is_only_the_lead_fails_the_incremental_test(self):
+        from classifier import stats_toolkit as T
+        import numpy as np
+        rng = np.random.default_rng(5)
+        metric, golds, wins, starts = self.make(0.0, 1.0)
+        for key in golds:                      # the lead decides the game; the metric is just the lead
+            wins[key] = int(golds[key] + rng.normal(0, 0.5) > 0)
+        result = T.validate_metric(metric, golds, wins, starts, 1, True)
+        inc = T.incremental_d(metric, golds, wins)
+        self.assertTrue(abs(inc["d_inc"]) < 0.2 or inc["lo"] <= 0 <= inc["hi"])
+        self.assertFalse(result["validated"])
+
+    def test_incremental_d_resamples_matches(self):
+        from classifier import stats_toolkit as T
+        metric, golds, wins, starts = self.make(0.6, 0.3, n_matches=120)
+        inc = T.incremental_d(metric, golds, wins)
+        self.assertEqual(inc["n"], 240)                       # 120 matches x 2 rows: the bootstrap unit is the match
+        self.assertTrue(inc["lo"] < inc["d_inc"] < inc["hi"])
 
 
 class RealData(unittest.TestCase):
@@ -300,6 +467,66 @@ class RealData(unittest.TestCase):
         self.assertIn("agree", out)
         self.assertIn("tier", out)
         self.assertIn("score", out)
+
+    def test_every_module_has_a_per_game_metric_for_my_games(self):
+        from classifier import metrics
+        for name in D.METRIC_INFO:
+            self.assertIn(name, metrics.COVERAGE, name + " was not computed")
+            self.assertGreater(metrics.COVERAGE[name]["mine"], 0, name + ": none of my games has a value")
+            if D.METRIC_INFO[name]["pooled"]:
+                self.assertGreater(metrics.COVERAGE[name]["pool"], 0, name + ": no pooled values")
+
+    def test_no_borrowed_d_and_outcome_metrics_never_take_slots(self):
+        from classifier import takeaways
+        for row in takeaways.AUDIT_ROWS:
+            self.assertNotIn("borrowed", row["d_source"])
+            if row["feature"] == "lead_conversion":
+                self.assertNotEqual(row["status"], "slot")
+        for t in self.payload["takeaways"]["items"]:
+            self.assertNotEqual(t["feature"], "lead_conversion")
+
+    def test_takeaway_features_are_minute_14_or_earlier(self):
+        from classifier import takeaways
+        for name in D.METRIC_INFO:
+            self.assertLessEqual(D.METRIC_INFO[name]["window"], 14, name)
+        for name in D.COMPARISON_METRICS:
+            self.assertNotIn(name, D.GOOD_DIRECTION)           # descriptive windows never become candidates
+        for t in self.payload["takeaways"]["items"]:
+            feature = t["feature"]
+            if feature in D.METRIC_INFO:
+                self.assertLessEqual(D.METRIC_INFO[feature]["window"], 14)
+            elif feature in G.GENERAL_FEATURES:
+                column = G.GENERAL_FEATURES[feature]["TOP"]
+                self.assertIn(column, D.GOOD_DIRECTION)
+                if column in D.METRIC_INFO:
+                    self.assertLessEqual(D.METRIC_INFO[column]["window"], 14)
+            for bad in ("_20", "_25"):
+                self.assertFalse(feature.endswith(bad), feature)
+        for row in takeaways.AUDIT_ROWS:
+            if row["status"] == "slot":
+                self.assertFalse(row["feature"].endswith("_20") or row["feature"].endswith("_25"))
+        for card in self.payload["cards"]:
+            self.assertIsNone(card.get("takeaway_inputs") if card["module"] in ("fights", "death_cost", "objectives") else None)
+
+    def test_no_group_holds_two_items_of_one_concept(self):
+        from classifier import takeaways
+        for group in ["general_pro", "general_con", "role_pro", "role_con"]:
+            seen = set()
+            for t in self.payload["takeaways"][group]:
+                feature = t["feature"]
+                if feature in G.GENERAL_FEATURES:
+                    feature = G.GENERAL_FEATURES[feature]["TOP"]
+                concept = D.concept_of(feature)
+                if t.get("title", "").endswith("(exception)"):
+                    continue
+                self.assertNotIn(concept, seen, group + " holds two items of concept " + concept)
+                seen.add(concept)
+
+    def test_only_match_bootstrap_can_be_confirmed(self):
+        from classifier import takeaways
+        for row in takeaways.AUDIT_ROWS:
+            if row["tier"] == "confirmed":
+                self.assertEqual(row["conf_method"], "match_bootstrap")
 
     def test_every_card_has_a_table_and_contract_keys(self):
         keys = ["module", "role", "label", "confidence", "headline", "key_stat", "table", "why", "math", "caveats"]

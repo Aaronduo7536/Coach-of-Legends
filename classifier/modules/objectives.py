@@ -71,17 +71,42 @@ def death_windows(game_rows):
     return out
 
 
-def per_game_counts(game_rows):
+EARLY_MONSTERS = ("HORDE", "RIFTHERALD")          # void grubs and rift herald
+
+
+def early_objective(o, first_dragon_ts):
+    """Elite objectives that matter before 14:00: grubs, herald and the first dragon of the match."""
+    if o["kind"] != "elite":
+        return False
+    if o.get("monster") in EARLY_MONSTERS:
+        return True
+    return o.get("monster") == "DRAGON" and o["ts"] == first_dragon_ts
+
+
+def per_game_counts(game_rows, limit_min=None, early_only=False):
+    """limit_min: only objectives before this minute (default 25).  early_only: grubs, herald, first dragon."""
+    if limit_min is None:
+        limit_min = D.DEATH_WINDOW_MIN
     frames = E.load_frames()
     objectives = E.load_objectives()
     windows = death_windows(game_rows)
-    limit_ms = D.DEATH_WINDOW_MIN * 60 * 1000
+    limit_ms = limit_min * 60 * 1000
     games = {}
     for g in game_rows:
         key = (g["match_id"], g["participant_id"])
         rec = {"total": 0, "present": 0, "elsewhere": 0, "dead": 0, "enemy_total": 0, "enemy_dead": 0,
                "else_pressure": 0, "elite_total": 0, "elite_ours": 0}
-        match_objs = [o for o in objectives.get(g["match_id"], []) if o["ts"] < limit_ms and o["kind"] in ("elite", "tower")]
+        first_dragon_ts = None
+        for o in objectives.get(g["match_id"], []):
+            if o["kind"] == "elite" and o.get("monster") == "DRAGON":
+                first_dragon_ts = o["ts"]
+                break
+        if early_only:
+            match_objs = [o for o in objectives.get(g["match_id"], []) if o["ts"] < limit_ms
+                          and early_objective(o, first_dragon_ts)]
+        else:
+            match_objs = [o for o in objectives.get(g["match_id"], []) if o["ts"] < limit_ms
+                          and o["kind"] in ("elite", "tower")]
         pressure_objs = [o for o in objectives.get(g["match_id"], []) if o["kind"] in ("tower", "plate")]
         for o in match_objs:
             alive = True
@@ -111,6 +136,33 @@ def per_game_counts(game_rows):
                         break
         games[key] = rec
     return games
+
+
+def per_game_metrics(game_rows, db=None, **kwargs):
+    """
+    Per-game metrics of this module: {metric: {(match_id, pid): value}}.  Positions are per-minute frames, so
+    'present' is approximate.
+      objective_presence_14  share of the objectives before 14:00 (void grubs, rift herald, first dragon) where the
+                             player was Present                                           (good direction +1)
+      objective_dead_14      share where the player was Dead                               (good direction -1)
+    Descriptive versions (audit / cards only, never takeaways): objective_presence_25 / objective_dead_25 use every
+    elite monster and tower before 25:00.  Games with no objective in the window are absent.
+    """
+    out = {}
+    for suffix, limit_min, early in [("14", 14, True), ("25", D.DEATH_WINDOW_MIN, False)]:
+        games = per_game_counts(game_rows, limit_min, early)
+        present = {}
+        dead = {}
+        for key in games:
+            rec = games[key]
+            if rec["total"] == 0:
+                continue
+            present[key] = rec["present"] / float(rec["total"])
+            dead[key] = rec["dead"] / float(rec["total"])
+        out["objective_presence_" + suffix] = present
+        out["objective_dead_" + suffix] = dead
+        say("per-game objective metrics (%s) for %d player-games" % (suffix, len(present)))
+    return out
 
 
 def all_roles_card(game_rows, games):

@@ -96,38 +96,55 @@ TEMPLATES = {
     ("tp_impact_14", "improve"): (
         "Use teleport for fights",
         "You get about {mine} teleport takedowns by 14 minutes; most {role} players about {normal}."),
-    ("duel_selection", "keep"): (
+    ("duel_selection_14", "keep"): (
         "Picking your fights",
-        "You win {raw_wr}% of your 1v1s, mostly because you take them when you have the level or gold edge "
-        "(about {sel_pp} points of that). Keep taking fights you are ahead in."),
-    ("duel_selection", "improve"): (
+        "You take 1v1s when you have the level or gold edge: about {mine_pp} points of win chance above even in an "
+        "average game. Keep taking fights you are ahead in."),
+    ("duel_selection_14", "improve"): (
         "Take fewer duels from behind",
-        "You often start 1v1s when you are behind in level or gold (about {sel_pp} points below even). "
+        "You often start 1v1s when you are behind in level or gold (about {mine_pp} points below even). "
         "Players who fight from behind tend to lose those fights."),
-    ("duel_execution", "keep"): (
+    ("duel_execution_14", "keep"): (
         "Winning duels you should not",
-        "You win more 1v1s than your level and gold predict (about {exe_pp} points more). "
+        "You win more 1v1s than your level and gold predict (about {mine_pp} points more). "
         "Your mechanics are doing extra work in fights."),
-    ("duel_execution", "improve"): (
+    ("duel_execution_14", "improve"): (
         "Losing even duels",
-        "You win fewer 1v1s than your level and gold predict (about {exe_pp} points fewer). "
+        "You win fewer 1v1s than your level and gold predict (about {mine_pp} points fewer). "
         "Even fights are slipping away."),
-    ("lead_conversion", "keep"): (
-        "Closing out your leads",
-        "When you are ahead at 14 minutes you win about {mine}% of those games, more than the {normal}% the lead alone predicts. "
-        "Players who convert leads like this tend to win more."),
-    ("lead_conversion", "improve"): (
-        "Turn leads into wins",
-        "When you are ahead at 14 minutes you win about {mine}% of those games; the lead alone predicts {normal}%. "
-        "Take towers and objectives while the lead is there."),
-    ("fight_impact", "keep"): (
-        "Showing up to fights",
-        "Your team wins about {mine} points more than expected in fights you are in, versus {normal} without you. "
-        "Keep joining the big fights."),
-    ("fight_impact", "improve"): (
-        "Fights go worse with you in them",
-        "Your team wins about {mine} points less than expected in fights you are in, versus {normal} without you. "
-        "Check where you start those fights."),
+    ("death_cost_14", "keep"): (
+        "Cheap deaths",
+        "Your deaths before 14 minutes cost about {mine} gold-equivalents a game; most {role} players about {normal}. "
+        "Cheaper deaths keep gold, levels and objectives with your team."),
+    ("death_cost_14", "improve"): (
+        "Expensive deaths",
+        "Your deaths before 14 minutes cost about {mine} gold-equivalents a game; most {role} players about {normal}. "
+        "Each death costs gold, experience and map time."),
+    ("holding_gold_deaths_14", "keep"): (
+        "Spending before you fight",
+        "You die with 1,000+ unspent gold about {mine} times a game before 14 minutes; most {role} players about {normal}."),
+    ("holding_gold_deaths_14", "improve"): (
+        "Recall before you die with gold",
+        "You die with 1,000+ unspent gold about {mine} times a game before 14 minutes; most {role} players about {normal}. "
+        "That gold does nothing while you are dead."),
+    ("objective_presence_14", "keep"): (
+        "Showing up to objectives",
+        "You are within range at {mine_pct}% of the early objectives (void grubs, herald, first dragon) before 14 minutes; most {role} players {normal_pct}%."),
+    ("objective_presence_14", "improve"): (
+        "Show up to objectives",
+        "You are within range at {mine_pct}% of the early objectives (void grubs, herald, first dragon) before 14 minutes; most {role} players {normal_pct}%."),
+    ("objective_dead_14", "keep"): (
+        "Alive when objectives fall",
+        "You are dead at {mine_pct}% of objectives before 14 minutes; most {role} players {normal_pct}%."),
+    ("objective_dead_14", "improve"): (
+        "Dead when objectives fall",
+        "You are dead at {mine_pct}% of objectives before 14 minutes; most {role} players {normal_pct}%."),
+    ("spike_first", "keep"): (
+        "First to your level spikes",
+        "You reach levels 2, 3 and 6 before your lane opponent {mine_pct}% of the time; most {role} players {normal_pct}%."),
+    ("spike_first", "improve"): (
+        "Late to your level spikes",
+        "You reach levels 2, 3 and 6 before your lane opponent {mine_pct}% of the time; most {role} players {normal_pct}%."),
     ("duel_score_shrunk_14", "keep"): (
         "Winning early duels",
         "Your early 1v1 results are better than most {role} players ({pct} percentile)."),
@@ -137,10 +154,25 @@ TEMPLATES = {
 }
 
 
+TWO_DECIMALS = set()                                      # (kept for callers; fights now use points)
+WHOLE_NUMBERS = set(["cs_10", "jg_cs_10", "lead_conversion", "early_farm", "death_cost_14", "death_cost",
+                     "session_after_loss", "champ_top3"])
+# features whose per-role raw numbers cannot be printed in a general sentence (units differ or are not stored)
+NO_ROLE_NUMBERS = set(["duel_selection", "duel_execution"])
+
+
+def scaled_fields(item):
+    """my / pool value of a per-game metric that is a share or a win chance, shown in points or percent."""
+    mine = item.get("my_value") or 0.0
+    normal = item.get("pool_value") or 0.0
+    return {"mine_pp": "%.1f" % abs(mine * 100.0), "normal_pp": "%+.1f" % (normal * 100.0),
+            "mine_pct": "%.0f" % (mine * 100.0), "normal_pct": "%.0f" % (normal * 100.0)}
+
+
 def fmt_number(value, feature):
     if value is None:
         return "?"
-    if feature in ("cs_10", "jg_cs_10", "lead_conversion"):
+    if feature in WHOLE_NUMBERS:
         return str(int(round(value)))
     return "%.1f" % value
 
@@ -181,10 +213,8 @@ def write_text(item, direction, main_role):
         "normal": fmt_number(item.get("pool_value"), feature),
         "pct": pct_phrase(item),
         "role": role_name,
-        "raw_wr": "%.1f" % (item.get("raw_wr", 0.0) * 100.0),
-        "sel_pp": "%.1f" % abs(item.get("sel_pp", 0.0)),
-        "exe_pp": "%.1f" % abs(item.get("exe_pp", 0.0)),
     }
+    fields.update(scaled_fields(item))
     description = template.format(**fields)
     if item["role"] != main_role:
         description = description + " (not your main role)"
@@ -229,6 +259,82 @@ GENERAL_TEMPLATES = {
         "Few early fights joined",
         "Across your roles, you are in about {mine} kills or assists by 14 minutes; other players in the same roles about {normal}. "
         "Players who join fewer early fights tend to win less."),
+    ("death_cost", "pro"): (
+        "Cheap deaths",
+        "Across your roles, your deaths before 14 minutes cost about {mine} gold-equivalents a game; other players in the "
+        "same roles about {normal}."),
+    ("death_cost", "con"): (
+        "Expensive deaths",
+        "Across your roles, your deaths before 14 minutes cost about {mine} gold-equivalents a game; other players in the "
+        "same roles about {normal}. Each death costs gold, experience and map time."),
+    ("holding_gold_deaths", "pro"): (
+        "Spending before you fight",
+        "Across your roles, you die with 1,000+ unspent gold about {mine} times a game before 14 minutes; other players "
+        "in the same roles about {normal}."),
+    ("holding_gold_deaths", "con"): (
+        "Recall before you die with gold",
+        "Across your roles, you die with 1,000+ unspent gold about {mine} times a game before 14 minutes; other players "
+        "in the same roles about {normal}."),
+    ("lead_conversion", "pro"): (
+        "Closing out your leads",
+        "Across your roles, you win more of the games you lead at 14 minutes than the lead alone predicts."),
+    ("lead_conversion", "con"): (
+        "Turn leads into wins",
+        "Across your roles, you win fewer of the games you lead at 14 minutes than the lead alone predicts."),
+    ("objective_presence", "pro"): (
+        "Showing up to objectives",
+        "Across your roles, you are within range at {mine_pct}% of the early objectives (void grubs, herald, first dragon) before 14 minutes; other "
+        "players in the same roles {normal_pct}%."),
+    ("objective_presence", "con"): (
+        "Show up to objectives",
+        "Across your roles, you are within range at {mine_pct}% of the early objectives (void grubs, herald, first dragon) before 14 minutes; other "
+        "players in the same roles {normal_pct}%."),
+    ("objective_dead", "pro"): (
+        "Alive when objectives fall",
+        "Across your roles, you are dead at {mine_pct}% of objectives before 14 minutes; other players in the same roles "
+        "{normal_pct}%."),
+    ("objective_dead", "con"): (
+        "Dead when objectives fall",
+        "Across your roles, you are dead at {mine_pct}% of objectives before 14 minutes; other players in the same roles "
+        "{normal_pct}%."),
+    ("spike_first", "pro"): (
+        "First to your level spikes",
+        "Across your roles, you reach levels 2, 3 and 6 before your lane opponent {mine_pct}% of the time; other players "
+        "in the same roles {normal_pct}%."),
+    ("spike_first", "con"): (
+        "Late to your level spikes",
+        "Across your roles, you reach levels 2, 3 and 6 before your lane opponent {mine_pct}% of the time; other players "
+        "in the same roles {normal_pct}%."),
+    ("session_after_loss", "pro"): (
+        "Bouncing back after a loss",
+        "You win {mine}% of the games you play right after a loss in the same session; your overall win rate is {normal}%."),
+    ("session_after_loss", "con"): (
+        "You tend to win less right after a loss",
+        "You win {mine}% of the games you play right after a loss in the same session; your overall win rate is {normal}%. "
+        "Consider stopping after 2 losses in a row."),
+    ("champ_top3", "pro"): (
+        "Your main champions win",
+        "You win {mine}% of your games on your three most-played champions in a role, against {normal}% on the others. "
+        "Keep leaning on them."),
+    ("champ_top3", "con"): (
+        "Your main champions are not winning",
+        "You win {mine}% of your games on your three most-played champions in a role, against {normal}% on the others."),
+    ("duel_selection", "pro"): (
+        "Picking your fights",
+        "Across your roles, you take 1v1s when you have the level or gold edge: about {mine_pp} points of win chance "
+        "above even in an average game. Keep taking fights you are ahead in."),
+    ("duel_selection", "con"): (
+        "Take fewer duels from behind",
+        "Across your roles, you often start 1v1s when you are behind in level or gold (about {mine_pp} points below even). "
+        "Players who fight from behind tend to lose those fights."),
+    ("duel_execution", "pro"): (
+        "Winning duels you should not",
+        "Across your roles, you win more 1v1s than your level and gold predict (about {mine_pp} points more). "
+        "Your mechanics are doing extra work in fights."),
+    ("duel_execution", "con"): (
+        "Losing even duels",
+        "Across your roles, you win fewer 1v1s than your level and gold predict (about {mine_pp} points fewer). "
+        "Even fights are slipping away."),
 }
 
 ROLE_NOUN = {"TOP": "top laner", "JUNGLE": "jungler", "MIDDLE": "mid laner", "BOTTOM": "ADC", "UTILITY": "support"}
@@ -240,7 +346,7 @@ RELATIVE_CON = " Still around average, but it's your lowest stat."
 def fmt_general(value, feature):
     if value is None:
         return "?"
-    if feature == "early_farm":
+    if feature in WHOLE_NUMBERS:
         return str(int(round(value)))
     return "%.1f" % value          # lead_14 never prints a raw number: its unit differs by role
 
@@ -299,20 +405,10 @@ def write_general_text(item, group):
     if item["tier"] == "relative" and item["zsign"] != slot_sign(group):
         title, description = neutral_text(GENERAL_NAME.get(feature, feature), item["zsign"], group, None, item["z"])
         return title, description
-    if feature in ("duel_selection", "duel_execution"):
-        direction = "keep" if side == "pro" else "improve"
-        info = dict(item)
-        info["role"] = "ALL"
-        if feature == "duel_selection":
-            info["sel_pp"] = item["my_value"]
-        else:
-            info["exe_pp"] = item["my_value"]
-        title, description = write_text(info, direction, "ALL")
-        description = "Across your roles: " + description[0].lower() + description[1:]
-    else:
-        title, template = GENERAL_TEMPLATES[(feature, side)]
-        description = template.format(mine=fmt_general(item.get("my_value"), feature),
-                                      normal=fmt_general(item.get("pool_value"), feature))
+    title, template = GENERAL_TEMPLATES[(feature, side)]
+    description = template.format(mine=fmt_general(item.get("my_value"), feature),
+                                  normal=fmt_general(item.get("pool_value"), feature),
+                                  **scaled_fields(item))
     exceptions = item.get("exceptions", [])
     if len(exceptions) > 0:
         names = []
@@ -321,7 +417,7 @@ def write_general_text(item, group):
         title = title + " (except " + ", ".join(names) + ")"
         role = exceptions[0]
         per_role = item.get("per_role", {}).get(role)
-        if feature in ("duel_selection", "duel_execution"):
+        if feature in NO_ROLE_NUMBERS:
             description += " Except as %s, where this goes the other way." % ROLE_NOUN.get(role, role)
         elif per_role is not None:
             description += " Except as %s, where you average about %s versus %s." % (

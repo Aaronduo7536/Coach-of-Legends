@@ -61,6 +61,25 @@ def residuals_for_role(rows, role):
     return role_rows, p
 
 
+def per_game_metrics(game_rows, db=None, **kwargs):
+    """
+    Per-game metrics of this module: {metric: {(match_id, pid): value}}.
+      lead_conversion  win - p_g in games where |gold diff at 14| >= 500 (p_g from the lead alone); other games absent.
+    NOTE: the value contains the win label itself, so its effect size is mechanical (contains_outcome in definitions).
+    """
+    out = {}
+    for role in D.ROLES:
+        role_rows, p = residuals_for_role(game_rows, role)
+        for i in range(len(role_rows)):
+            r = role_rows[i]
+            lead = gold_lead(r, role)
+            if lead is None or abs(lead) < LEAD_CUT:
+                continue
+            out[(r["match_id"], r["participant_id"])] = r["win"] - p[i]
+    say("per-game lead_conversion for %d player-games" % len(out))
+    return {"lead_conversion": out}
+
+
 def boot_mean_resid(values, n_boot=None):
     """Share of bootstrap draws with mean residual < 0 (p_bad when positive is good)."""
     if n_boot is None:
@@ -171,7 +190,7 @@ def build_cards(game_rows):
              "Even games (within 500 gold) are left out.",
              "Five roles are tested together, so a full label needs |z| >= %.2f." % D.Z_BONFERRONI_5,
              "Lead = your lane gold difference at 14:00 (bot lane gold difference for ADC and Support)."],
-            takeaway_inputs=inputs[0] if inputs else None))
+            takeaway_inputs=None))          # takeaways use the per-game metric lead_conversion
     return cards
 
 

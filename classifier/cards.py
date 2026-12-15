@@ -39,4 +39,5 @@ def direct_inputs(feature, role, delta_wr_pp, p_bad, role_games, n, confidence, 
         "importance_d": 0.0, "p_bad": p_bad, "validated": validated, "controllable": True,
         "role_games": role_games, "kappa": kappa, "is_style_trait": False,
         "my_value": my_value, "pool_value": pool_value, "percentile": None, "n": n, "confidence": confidence,
+        "conf_method": "placeholder", "d_source": "direct_pp: win-rate points measured directly (z hard-coded to 1.0)",
     }

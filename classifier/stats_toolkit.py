@@ -195,6 +195,411 @@ def bootstrap_position(my_values, pool_values, direction, n_boot=None, seed=None
 
 
 # ---------------------------------------------------------------------------
+# shared confidence: match-level bootstrap
+# ---------------------------------------------------------------------------
+RESAMPLE_UNIT = "match_id"
+
+
+def bootstrap_conf(per_game_values, n_draws=1000, seed=None):
+    """
+    The one confidence function for every module.
+      per_game_values = {match_id: z of my game in that match}   (ONE value per match)
+    Resamples MATCHES with replacement (never individual events).
+    conf = share of draws where sign(mean z) == sign(original mean z).  0.0 when the original mean is exactly 0.
+    """
+    if not isinstance(per_game_values, dict):
+        raise TypeError("bootstrap_conf needs {match_id: value}: the resampled unit must be the match")
+    if seed is None:
+        seed = D.RANDOM_SEED
+    match_ids = sorted(per_game_values)
+    if len(match_ids) == 0:
+        return 0.0
+    values = np.asarray([per_game_values[m] for m in match_ids], dtype=float)
+    original = float(values.mean())
+    if original > 0:
+        target = 1
+    elif original < 0:
+        target = -1
+    else:
+        return 0.0
+    rng = np.random.default_rng(seed)
+    same = 0
+    for b in range(n_draws):
+        pick = rng.integers(0, len(values), size=len(values))
+        mean = float(values[pick].mean())
+        if mean > 0:
+            sign = 1
+        elif mean < 0:
+            sign = -1
+        else:
+            sign = 0
+        if sign == target:
+            same += 1
+    return same / float(n_draws)
+
+
+# ---------------------------------------------------------------------------
+# validation of a per-game metric: effect size d, incremental d, permutation null, time check
+# (everything resamples MATCHES; a match is summarised once, so a draw is a sum of per-match rows)
+# ---------------------------------------------------------------------------
+# per-match summary, one row per match, one block per outcome (0 = loss, 1 = win):
+#   [n, sum gold, sum metric, sum gold^2, sum gold*metric, sum metric^2]
+N_STATS = 6
+D_MIN = 0.2              # smallest |d| that counts as an effect
+D_TIME_MIN = 0.1         # newest 30% of matches must still show at least this
+INC_CHUNK = 200          # bootstrap draws handled at once (memory)
+
+
+def build_match_stats(records):
+    """
+    records = list of dict(match_id, value, win, gold) for the POOLED rows of one role (gold may be None).
+    Returns (match_ids, array of shape (matches, 2, N_STATS)).
+    """
+    by_match = {}
+    for r in records:
+        if r["match_id"] not in by_match:
+            by_match[r["match_id"]] = np.zeros((2, N_STATS))
+        block = by_match[r["match_id"]][1 if r["win"] == 1 else 0]
+        gold = r["gold"] if r["gold"] is not None else 0.0
+        block[0] += 1
+        block[1] += gold
+        block[2] += r["value"]
+        block[3] += gold * gold
+        block[4] += gold * r["value"]
+        block[5] += r["value"] * r["value"]
+    match_ids = sorted(by_match)
+    arr = np.zeros((len(match_ids), 2, N_STATS))
+    for i in range(len(match_ids)):
+        arr[i] = by_match[match_ids[i]]
+    return match_ids, arr
+
+
+def d_from_totals(totals):
+    """Cohen's d (wins vs losses) of the metric from summed stats of shape (..., 2, N_STATS)."""
+    n = totals[..., :, 0]
+    s = totals[..., :, 2]
+    ss = totals[..., :, 5]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mean = s / n
+        sq = ss - s * s / n
+        pooled = (sq[..., 0] + sq[..., 1]) / (n[..., 0] + n[..., 1] - 2)
+        return (mean[..., 1] - mean[..., 0]) / np.sqrt(pooled)
+
+
+def residual_d_from_totals(totals):
+    """Cohen's d of the residual of metric ~ a + b * gold (fitted on all rows in the totals), wins vs losses."""
+    n = totals[..., :, 0]
+    sx = totals[..., :, 1]
+    sy = totals[..., :, 2]
+    sxx = totals[..., :, 3]
+    sxy = totals[..., :, 4]
+    syy = totals[..., :, 5]
+    N = n.sum(axis=-1)
+    Sx = sx.sum(axis=-1)
+    Sy = sy.sum(axis=-1)
+    Sxx = sxx.sum(axis=-1)
+    Sxy = sxy.sum(axis=-1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        b = (N * Sxy - Sx * Sy) / (N * Sxx - Sx * Sx)
+        a = (Sy - b * Sx) / N
+        a2 = a[..., None]
+        b2 = b[..., None]
+        sr = sy - a2 * n - b2 * sx
+        srr = syy + a2 * a2 * n + b2 * b2 * sxx - 2 * a2 * sy - 2 * b2 * sxy + 2 * a2 * b2 * sx
+        mean = sr / n
+        sq = srr - n * mean * mean
+        pooled = (sq[..., 0] + sq[..., 1]) / (n[..., 0] + n[..., 1] - 2)
+        return (mean[..., 1] - mean[..., 0]) / np.sqrt(pooled)
+
+
+def bootstrap_totals(arr, n_draws, rng, chunk=None):
+    """Yield summed stats for resampled MATCHES, in chunks: shape (chunk, 2, N_STATS)."""
+    if chunk is None:
+        chunk = INC_CHUNK
+    m = arr.shape[0]
+    done = 0
+    while done < n_draws:
+        size = min(chunk, n_draws - done)
+        idx = rng.integers(0, m, size=(size, m))
+        yield arr[idx].sum(axis=1)
+        done += size
+
+
+def ci_from_draws(draws):
+    values = np.asarray(draws, dtype=float)
+    values = values[~np.isnan(values)]
+    if len(values) == 0:
+        return None, None
+    return float(np.percentile(values, 2.5)), float(np.percentile(values, 97.5))
+
+
+def records_from_dicts(per_game_metric, per_game_win, per_game_gold=None):
+    """{(match_id, pid): value} dicts -> list of record dicts (keys must be (match_id, pid))."""
+    records = []
+    for key in per_game_metric:
+        if per_game_metric[key] is None or key not in per_game_win:
+            continue
+        gold = None
+        if per_game_gold is not None:
+            gold = per_game_gold.get(key)
+        records.append({"match_id": key[0], "value": float(per_game_metric[key]), "win": per_game_win[key], "gold": gold})
+    return records
+
+
+def incremental_d(per_game_metric, per_game_golddiff14, per_game_win, n_draws=1000, seed=None):
+    """
+    Does the metric tell us anything beyond the 14-minute gold lead?
+      fit  metric = a + b * golddiff14  on the pooled rows (is_me = 0) of one role,
+      residual = metric - (a + b * golddiff14),
+      return Cohen's d of the residual (wins vs losses) with a 95% match-level bootstrap CI (the line is refitted in
+      every draw).  Inputs are {(match_id, pid): value} dicts for the pooled rows of one role.
+    Returns dict(d_inc, lo, hi, n) or None when there are too few rows.
+    """
+    if seed is None:
+        seed = D.RANDOM_SEED
+    records = []
+    for r in records_from_dicts(per_game_metric, per_game_win, per_game_golddiff14):
+        if r["gold"] is not None:
+            records.append(r)
+    if len(records) < 30:
+        return None
+    match_ids, arr = build_match_stats(records)
+    point = float(residual_d_from_totals(arr.sum(axis=0)))
+    rng = np.random.default_rng(seed)
+    draws = []
+    for totals in bootstrap_totals(arr, n_draws, rng):
+        draws = draws + list(residual_d_from_totals(totals))
+    lo, hi = ci_from_draws(draws)
+    return {"d_inc": point, "lo": lo, "hi": hi, "n": len(records)}
+
+
+def validate_metric(per_game_metric, per_game_golddiff14, per_game_win, per_game_start, direction, outcome_like,
+                    n_draws=1000, n_perm=200, seed=None):
+    """
+    A new metric is validated only when ALL of these pass (match-level resampling everywhere; pooled rows of one role):
+      a) 95% bootstrap CI of d excludes 0 and |d| >= 0.2 (and the sign of d matches the good direction)
+      b) permutation null: the win labels are flipped per match (a match has a winning and a losing side) 200 times;
+         the real |d| beats the 95th percentile of the shuffled |d|
+      c) time check: on the newest 30% of matches d has the same sign and |d| >= 0.1
+      d) outcome_like metrics only: not redundant.  redundant = |d_inc| < 0.15 or the d_inc CI contains 0
+         (d_inc = d of the residual after removing the 14-minute gold lead).  The incremental test and the
+         redundant flag are computed for EVERY metric; a redundant metric that is not outcome_like is still
+         validated but Takeaways cap it at the "likely" tier ("explained by lead").
+    Inputs are {(match_id, pid): value} dicts for the pooled rows of one role; per_game_start is {match_id: ms}.
+    Returns a dict with d, d_lo, d_hi, d_inc, d_inc_lo, d_inc_hi, ci, null, time, inc (True/False, inc None when not
+    required), validated, notes.
+    """
+    if seed is None:
+        seed = D.RANDOM_SEED
+    out = {"d": None, "d_lo": None, "d_hi": None, "d_inc": None, "d_inc_lo": None, "d_inc_hi": None,
+           "ci": False, "null": False, "time": False, "inc": None, "redundant": False, "validated": False,
+           "notes": [], "n": 0}
+    records = records_from_dicts(per_game_metric, per_game_win, per_game_golddiff14)
+    out["n"] = len(records)
+    if len(records) < 30:
+        out["notes"].append("fewer than 30 pooled games")
+        return out
+    match_ids, arr = build_match_stats(records)
+    point = float(d_from_totals(arr.sum(axis=0)))
+    if np.isnan(point):
+        out["notes"].append("d is undefined (no spread or one outcome missing)")
+        return out
+    out["d"] = point
+    rng = np.random.default_rng(seed)
+    draws = []
+    for totals in bootstrap_totals(arr, n_draws, rng):
+        draws = draws + list(d_from_totals(totals))
+    lo, hi = ci_from_draws(draws)
+    out["d_lo"] = lo
+    out["d_hi"] = hi
+    sign_ok = (direction > 0 and point > 0) or (direction < 0 and point < 0)
+    out["ci"] = bool(lo is not None and (lo > 0 or hi < 0) and abs(point) >= D_MIN and sign_ok)
+    if not sign_ok:
+        out["notes"].append("sign of d does not match the good direction")
+
+    # b) permutation null: flip the outcome of every match with probability 1/2
+    m = arr.shape[0]
+    swapped = arr[:, ::-1, :]
+    null = []
+    done = 0
+    while done < n_perm:
+        size = min(INC_CHUNK, n_perm - done)
+        flip = rng.integers(0, 2, size=(size, m)).astype(bool)
+        pick = np.where(flip[:, :, None, None], swapped[None, :, :, :], arr[None, :, :, :])
+        null = null + list(np.abs(d_from_totals(pick.sum(axis=1))))
+        done += size
+    null = np.asarray(null, dtype=float)
+    null = null[~np.isnan(null)]
+    if len(null) > 0:
+        out["null"] = bool(abs(point) > float(np.percentile(null, 95)))
+
+    # c) time check: newest 30% of matches
+    ordered = sorted(match_ids, key=lambda mid: (per_game_start.get(mid) or 0))
+    newest = set(ordered[int(len(ordered) * 0.7):])
+    late = []
+    for r in records:
+        if r["match_id"] in newest:
+            late.append(r)
+    if len(late) >= 10:
+        late_ids, late_arr = build_match_stats(late)
+        d_late = float(d_from_totals(late_arr.sum(axis=0)))
+        if not np.isnan(d_late):
+            same_sign = (d_late > 0) == (point > 0)
+            out["time"] = bool(same_sign and abs(d_late) >= D_TIME_MIN)
+            out["d_late"] = d_late
+
+    # incremental test (always computed for the audit; required only for outcome_like metrics)
+    inc = incremental_d(per_game_metric, per_game_golddiff14, per_game_win, n_draws, seed)
+    if inc is not None:
+        out["d_inc"] = inc["d_inc"]
+        out["d_inc_lo"] = inc["lo"]
+        out["d_inc_hi"] = inc["hi"]
+    redundant = True
+    if inc is not None and inc["lo"] is not None:
+        crosses_zero = inc["lo"] <= 0 <= inc["hi"]
+        redundant = bool(crosses_zero or abs(inc["d_inc"]) < D.REDUNDANT_D)
+    out["redundant"] = redundant
+    if redundant:
+        out["notes"].append("explained by lead")
+    if outcome_like:
+        out["inc"] = not redundant
+    out["validated"] = bool(out["ci"] and out["null"] and out["time"] and (out["inc"] is not False))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# metrics that exist only for my own games (no pooled rows): shuffle test
+# ---------------------------------------------------------------------------
+OWN_SHUFFLES = 1000
+OWN_MIN_N = 30
+
+
+def own_tier(p, n, same_sign_in_newest):
+    """confirmed: p < .05, n >= 30 and the newest 30% agree in sign; likely: p < .10 and n >= 30; else relative."""
+    if p is not None and n >= OWN_MIN_N:
+        if p < 0.05 and same_sign_in_newest:
+            return "confirmed"
+        if p < 0.10:
+            return "likely"
+    return "relative"
+
+
+def session_delta(sessions):
+    """
+    sessions = list of lists of wins (0/1) in play order.
+    Returns (delta in pp, n games right after a loss): win rate after a loss minus my overall win rate; None if no game
+    follows a loss.
+    """
+    games = 0
+    wins = 0
+    after_n = 0
+    after_w = 0
+    for s in sessions:
+        for i in range(len(s)):
+            games += 1
+            wins += s[i]
+            if i > 0 and s[i - 1] == 0:
+                after_n += 1
+                after_w += s[i]
+    if after_n == 0 or games == 0:
+        return None, 0
+    return 100.0 * (after_w / float(after_n) - wins / float(games)), after_n
+
+
+def champ_delta(roles):
+    """roles = {role: [(on_top3 0/1, win)]}.  Win-rate difference in pp (top-3 games minus the others), n per side."""
+    on_w = 0
+    on_n = 0
+    off_w = 0
+    off_n = 0
+    for role in roles:
+        for x, win in roles[role]:
+            if x == 1:
+                on_n += 1
+                on_w += win
+            else:
+                off_n += 1
+                off_w += win
+    if on_n == 0 or off_n == 0:
+        return None, 0
+    return 100.0 * (on_w / float(on_n) - off_w / float(off_n)), min(on_n, off_n)
+
+
+def validate_own_metric(kind, data, n_shuffles=None, seed=None):
+    """
+    Validation for metrics that only exist in my own games.
+      kind "session": data = list of sessions, each a list of (win, start_ms) in play order.
+          delta = win rate after a loss - my overall win rate (pp).  Null: shuffle the game order inside every session
+          n_shuffles times (fixed seed); p = share of shuffles with |delta_shuffled| >= |delta|.
+      kind "champ": data = {role: [(on_top3, win, start_ms)]}.
+          delta = win rate on my top-3 champions - win rate on the others (pp).  Null: shuffle the champion labels
+          across my games inside each role.
+    Tier: confirmed (p < .05, n >= 30, newest 30% same sign), likely (p < .10, n >= 30), else relative.
+    Returns dict(delta, p, n, time, tier).
+    """
+    if n_shuffles is None:
+        n_shuffles = OWN_SHUFFLES
+    if seed is None:
+        seed = D.RANDOM_SEED
+    rng = random.Random(seed)
+    out = {"delta": None, "p": None, "n": 0, "time": False, "tier": "relative", "kind": kind}
+    if kind == "session":
+        sessions = []
+        for s in data:
+            sessions.append([g[0] for g in s])
+        delta, n = session_delta(sessions)
+        if delta is None:
+            return out
+        extreme = 0
+        for b in range(n_shuffles):
+            shuffled = []
+            for s in sessions:
+                copy = list(s)
+                rng.shuffle(copy)
+                shuffled.append(copy)
+            d_b, n_b = session_delta(shuffled)
+            if d_b is not None and abs(d_b) >= abs(delta) - 1e-12:
+                extreme += 1
+        ordered = sorted(data, key=lambda s: s[0][1])
+        newest = ordered[int(len(ordered) * 0.7):]
+        late_delta, late_n = session_delta([[g[0] for g in s] for s in newest])
+        same = late_delta is not None and (late_delta > 0) == (delta > 0) and late_delta != 0
+    elif kind == "champ":
+        roles = {}
+        for role in data:
+            roles[role] = [(x, win) for (x, win, start) in data[role]]
+        delta, n = champ_delta(roles)
+        if delta is None:
+            return out
+        extreme = 0
+        for b in range(n_shuffles):
+            shuffled = {}
+            for role in roles:
+                labels = [x for (x, win) in roles[role]]
+                rng.shuffle(labels)
+                shuffled[role] = [(labels[i], roles[role][i][1]) for i in range(len(labels))]
+            d_b, n_b = champ_delta(shuffled)
+            if d_b is not None and abs(d_b) >= abs(delta) - 1e-12:
+                extreme += 1
+        everything = []
+        for role in data:
+            for x, win, start in data[role]:
+                everything.append((start, role, x, win))
+        everything.sort()
+        newest = everything[int(len(everything) * 0.7):]
+        late_roles = {}
+        for start, role, x, win in newest:
+            late_roles.setdefault(role, []).append((x, win))
+        late_delta, late_n = champ_delta(late_roles)
+        same = late_delta is not None and (late_delta > 0) == (delta > 0) and late_delta != 0
+    else:
+        raise ValueError("unknown kind " + kind)
+    p = extreme / float(n_shuffles)
+    out.update({"delta": delta, "p": p, "n": n, "time": bool(same), "tier": own_tier(p, n, same)})
+    return out
+
+
+# ---------------------------------------------------------------------------
 # label gate
 # ---------------------------------------------------------------------------
 def label_gate(n, z=None, n_min=None, z_gate=None, interval=None, validated=True):

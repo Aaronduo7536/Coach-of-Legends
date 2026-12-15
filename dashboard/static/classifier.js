@@ -198,16 +198,58 @@ function renderTakeList(id, list, emptyText) {
     detail.appendChild(el("div", null, line));
     var table = document.createElement("table");
     var head = document.createElement("tr");
-    var heads = ["Role", "Games", "z (+ is good)"];
+    var hasDuels = false;
+    var hasExtra = false;
+    for (var k = 0; k < t.role_breakdown.length; k++) {
+      if (t.role_breakdown[k].n_duels !== undefined) { hasDuels = true; }
+      if (t.role_breakdown[k].delta_wr !== undefined) { hasExtra = true; }
+    }
+    var heads = ["Role", "Games"];
+    if (hasDuels) { heads.push("Duels"); }
+    heads.push("z (+ is good)");
+    if (hasExtra) { heads.push("ΔWR (pp)"); heads.push("Confidence"); heads.push("Tier"); }
     for (var h = 0; h < heads.length; h++) { head.appendChild(el("th", null, heads[h])); }
     table.appendChild(head);
     for (var j = 0; j < t.role_breakdown.length; j++) {
       var b = t.role_breakdown[j];
       var tr = document.createElement("tr");
-      tr.appendChild(el("td", null, ROLE_NAMES[b.role] || b.role));
+      var roleName = ROLE_NAMES[b.role] || b.role;
+      if (b.related) { roleName += " (related: " + b.from_feature + ")"; }
+      tr.appendChild(el("td", null, roleName));
       tr.appendChild(el("td", null, String(b.n)));
-      tr.appendChild(el("td", null, (b.z > 0 ? "+" : "") + b.z.toFixed(2)));
+      if (hasDuels) { tr.appendChild(el("td", null, b.n_duels === undefined ? "" : String(b.n_duels))); }
+      tr.appendChild(el("td", null, (b.z === null || b.z === undefined) ? "" : (b.z > 0 ? "+" : "") + b.z.toFixed(2)));
+      if (hasExtra) {
+        var dsign = b.delta_wr > 0 ? "+" : "";
+        tr.appendChild(el("td", null, b.delta_wr === undefined ? "" : dsign + b.delta_wr.toFixed(1)));
+        tr.appendChild(el("td", null, b.conf === undefined ? "" : b.conf.toFixed(2)));
+        tr.appendChild(el("td", null, b.tier === undefined ? "" : b.tier));
+      }
       table.appendChild(tr);
+    }
+    if (t.related_hidden && t.related_hidden.length > 0) {
+      var moreRow = document.createElement("tr");
+      var moreCell = el("td", "more", "+" + t.related_hidden.length + " more");
+      moreCell.colSpan = heads.length;
+      moreCell.style.cursor = "pointer";
+      moreRow.appendChild(moreCell);
+      table.appendChild(moreRow);
+      moreCell.addEventListener("click", (function (hidden, row, ncols) { return function (ev) {
+        ev.stopPropagation();
+        for (var m = 0; m < hidden.length; m++) {
+          var hb = hidden[m];
+          var htr = document.createElement("tr");
+          htr.appendChild(el("td", null, (ROLE_NAMES[hb.role] || hb.role) + " (related: " + hb.from_feature + ")"));
+          htr.appendChild(el("td", null, String(hb.n)));
+          if (hasDuels) { htr.appendChild(el("td", null, "")); }
+          htr.appendChild(el("td", null, (hb.z === null || hb.z === undefined) ? "" : (hb.z > 0 ? "+" : "") + hb.z.toFixed(2)));
+          htr.appendChild(el("td", null, (hb.delta_wr > 0 ? "+" : "") + hb.delta_wr.toFixed(1)));
+          htr.appendChild(el("td", null, hb.conf.toFixed(2)));
+          htr.appendChild(el("td", null, hb.tier));
+          row.parentNode.insertBefore(htr, row);
+        }
+        row.parentNode.removeChild(row);
+      }; })(t.related_hidden, moreRow, heads.length));
     }
     detail.appendChild(table);
     div.appendChild(detail);

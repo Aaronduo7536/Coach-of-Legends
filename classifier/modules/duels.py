@@ -138,50 +138,50 @@ def bootstrap_parts(my_y, my_p, n_boot=None):
     return sel_draws, exe_draws
 
 
-def general_duel_inputs(duel_rows, p, all_row, all_data, scope_rows, status, role_games):
+def per_game_from_rows(duel_rows, p, window_min=None):
     """
-    Takeaway inputs for the scope = "All" duel card (general duel selection and execution).
-    Same z as the role cards, but over every role's duels.  |d| is the duel-count-weighted mean of the roles' d.
+    One value per player-game, rolled up from that game's strict duels (mine and the pool's), only duels that happen
+    before `window_min` minutes (14 for Takeaways):
+      duel_selection_14 = mean(p_i) - 0.5          (positive = picks duels when ahead in level and gold)
+      duel_execution_14 = (wins - sum p_i) / n     (positive = wins more than level and gold predict)
+    Support columns (not candidates): duel_n_14 (count), duel_p_14 (sum p_i), duel_resid_14 (sum of y_i - p_i).  The
+    text shows the pooled numbers built from them; the per-game values only feed z, d and the bootstrap.
+    Games with no duel in the window are absent.  Keys are (match_id, pid).
     """
-    sd_p, pool_mean_p = pooled_p_sd(duel_rows, p, "All")
-    ys, ps = all_data
-    sel_draws, exe_draws = bootstrap_parts(ys, ps)
-    bad_sel = sum(1 for v in sel_draws if v <= pool_mean_p) / float(len(sel_draws))
-    bad_exe = sum(1 for v in exe_draws if v <= 0.0) / float(len(exe_draws))
-    sel_z = 0.0
-    if sd_p > 0:
-        sel_z = (all_row["expected"] - pool_mean_p) / sd_p
-    mean_var = sum(q * (1.0 - q) for q in ps) / len(ps)
-    exe_z = 0.0
-    if mean_var > 0:
-        exe_z = (all_row["raw"] - all_row["expected"]) / math.sqrt(mean_var)
-    d_num = 0.0
-    d_den = 0.0
-    valid_n = 0
-    for role in D.ROLES:
-        row = scope_rows.get(role)
-        st = status.get((role, "duel_score_shrunk_14"))
-        if row is None or row["n"] == 0 or st is None or st["d"] is None:
+    by_game = {}
+    for i in range(len(duel_rows)):
+        r = duel_rows[i]
+        if window_min is not None and (r.get("ts") is None or r["ts"] >= window_min * 60000):
             continue
-        d_num += row["n"] * abs(st["d"])
-        d_den += row["n"]
-        if st["validated"]:
-            valid_n += row["n"]
-    d_all = 0.0
-    if d_den > 0:
-        d_all = d_num / d_den
-    validated = d_den > 0 and valid_n * 2 >= d_den
-    games = sum(role_games.values())
-    confidence = confidence_for(all_row, D.Z_SINGLE)
-    say("All: sel z %.2f exec z %.2f p_bad %.2f/%.2f d=%.2f validated=%s" % (sel_z, exe_z, bad_sel, bad_exe, d_all, validated))
-    base = {"role": "ALL", "importance_d": d_all, "validated": bool(validated), "controllable": True,
-            "role_games": games, "kappa": D.KAPPA_HABIT, "is_style_trait": False, "pool_value": 0.0,
-            "percentile": None, "n": all_row["n"], "confidence": confidence, "raw_wr": all_row["raw"]}
-    selection = dict(base)
-    selection.update({"feature": "duel_selection", "z_oriented": sel_z, "p_bad": bad_sel, "my_value": all_row["selection_pp"]})
-    execution = dict(base)
-    execution.update({"feature": "duel_execution", "z_oriented": exe_z, "p_bad": bad_exe, "my_value": all_row["execution_pp"]})
-    return selection, [execution]
+        key = (r["match_id"], r["pid"])
+        if key not in by_game:
+            by_game[key] = {"n": 0, "wins": 0.0, "sum_p": 0.0}
+        rec = by_game[key]
+        rec["n"] += 1
+        rec["wins"] += r["y"]
+        rec["sum_p"] += p[i]
+    selection = {}
+    execution = {}
+    count = {}
+    sum_p = {}
+    resid = {}
+    for key in by_game:
+        rec = by_game[key]
+        selection[key] = rec["sum_p"] / rec["n"] - 0.5
+        execution[key] = (rec["wins"] - rec["sum_p"]) / rec["n"]
+        count[key] = rec["n"]
+        sum_p[key] = rec["sum_p"]
+        resid[key] = rec["wins"] - rec["sum_p"]
+    return {"duel_selection_14": selection, "duel_execution_14": execution, "duel_n_14": count,
+            "duel_p_14": sum_p, "duel_resid_14": resid}
+
+
+def per_game_metrics(game_rows, db, **kwargs):
+    """Per-game metrics of this module: {metric: {(match_id, pid): value}}."""
+    duel_rows = data_loader.load_duel_rows(db, game_rows)
+    p = expected_for_all_duels(duel_rows)
+    say("per-game duel metrics (duels before 14:00) from %d duel perspective rows" % len(duel_rows))
+    return per_game_from_rows(duel_rows, p, 14)
 
 
 def build_cards(duel_rows, status, game_rows):
@@ -227,11 +227,6 @@ def build_cards(duel_rows, status, game_rows):
 
     cards = []
     all_row = scope_rows["All"]
-    all_inputs = None
-    all_extra = None
-    if all_row["n"] > 0:
-        all_inputs, all_extra = general_duel_inputs(duel_rows, p, all_row, scope_data["All"], scope_rows, status,
-                                                    role_games)
     if all_row["n"] > 0:
         # general card: one test, so the single-test gate applies
         conf_all = confidence_for(all_row, D.Z_SINGLE)
@@ -246,7 +241,7 @@ def build_cards(duel_rows, status, game_rows):
             ["\\text{Selection} = \\bar{p} - 0.5, \\quad \\text{Execution} = WR_{raw} - \\bar{p}"],
             ["All roles together; pick a role to see its own duel profile.",
              "A duel is a strict 1v1 kill: no assists on either side and no tower damage."],
-            takeaway_inputs=all_inputs, extra_inputs=all_extra))
+            takeaway_inputs=None))
     for role in D.ROLES:
         row = scope_rows[role]
         if row["n"] == 0:
@@ -255,25 +250,6 @@ def build_cards(duel_rows, status, game_rows):
         label = row["label"]
         if confidence == "not_enough":
             label = "Not enough duels"
-        sd_p, pool_mean_p = pooled_p_sd(duel_rows, p, role)
-        ys, ps = scope_data[role]
-        sel_draws, exe_draws = bootstrap_parts(ys, ps)
-        # p_bad: share of draws on the bad side
-        pool_mean = pool_mean_p
-        bad_sel = sum(1 for v in sel_draws if v <= pool_mean) / float(len(sel_draws))
-        bad_exe = sum(1 for v in exe_draws if v <= 0.0) / float(len(exe_draws))
-        sel_z = 0.0
-        if sd_p > 0:
-            sel_z = (row["expected"] - pool_mean_p) / sd_p
-        mean_var = sum(q * (1.0 - q) for q in ps) / len(ps)
-        exe_z = 0.0
-        if mean_var > 0:
-            exe_z = (row["raw"] - row["expected"]) / math.sqrt(mean_var)
-        stat_key = (role, "duel_score_shrunk_14")
-        st = status.get(stat_key, {"d": 0.0, "validated": False})
-        say("%s: sel z (per duel) %.2f exec z (per duel) %.2f p_bad %.2f/%.2f d=%.2f validated=%s"
-            % (role, sel_z, exe_z, bad_sel, bad_exe, st["d"], st["validated"]))
-
         headline = headline_for(label)
         why = [
             "You won %.1f%% of %d duels." % (row["raw"] * 100, row["n"]),
@@ -290,7 +266,6 @@ def build_cards(duel_rows, status, game_rows):
         ]
         if row["n"] < D.MIN_EVENTS:
             caveats.insert(0, "Only %d duels: at least %d are needed for a label." % (row["n"], D.MIN_EVENTS))
-        controllable = True
         card = {
             "module": MODULE, "role": role, "label": label, "confidence": confidence,
             "headline": headline,
@@ -303,22 +278,7 @@ def build_cards(duel_rows, status, game_rows):
                 "z = \\frac{W - \\sum p_i}{\\sqrt{\\sum p_i (1 - p_i)}}",
             ],
             "caveats": caveats,
-            "takeaway_inputs": {
-                "feature": "duel_selection", "role": role, "z_oriented": sel_z,
-                "importance_d": abs(st["d"]), "p_bad": bad_sel, "validated": bool(st["validated"]),
-                "controllable": controllable, "role_games": role_games.get(role, 0),
-                "kappa": D.KAPPA_HABIT, "is_style_trait": False,
-                "my_value": row["selection_pp"], "pool_value": 0.0, "percentile": None,
-                "n": row["n"], "confidence": confidence, "raw_wr": row["raw"],
-            },
-            "takeaway_inputs_extra": [{
-                "feature": "duel_execution", "role": role, "z_oriented": exe_z,
-                "importance_d": abs(st["d"]), "p_bad": bad_exe, "validated": bool(st["validated"]),
-                "controllable": controllable, "role_games": role_games.get(role, 0),
-                "kappa": D.KAPPA_HABIT, "is_style_trait": False,
-                "my_value": row["execution_pp"], "pool_value": 0.0, "percentile": None,
-                "n": row["n"], "confidence": confidence, "raw_wr": row["raw"],
-            }],
+            "takeaway_inputs": None,      # takeaways use the per-game metrics (duel_selection, duel_execution)
         }
         cards.append(card)
     return cards

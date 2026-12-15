@@ -37,7 +37,7 @@ class LabelRules(unittest.TestCase):
         self.assertEqual(rows, [[1, 0, 0], [2, 0, 0], [3, 1, 1], [4, 1, 2]])
 
     def test_session_labels(self):
-        self.assertEqual(session_tilt.session_label([0, -3, 0], [-1, -2, -1], [1, 1, 1], 12), "Tilts after losses")
+        self.assertEqual(session_tilt.session_label([0, -3, 0], [-1, -2, -1], [1, 1, 1], 12), "Wins less after a loss")
         self.assertEqual(session_tilt.session_label([-1, 0, 0], [-0.5, -2, -1], [1, 1, 1], 12), "Late-session fade")
         self.assertEqual(session_tilt.session_label([0, 0, 0], [-0.5, -2, -1], [1, 1, 1], 12), "Steady")
         self.assertEqual(session_tilt.session_label([0, 0, 0], [-0.5, -2, -1], [1, 1, 1], 9), "Not enough sessions")

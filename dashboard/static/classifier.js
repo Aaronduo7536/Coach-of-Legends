@@ -244,6 +244,7 @@ function render(data) {
   renderTakeList("general_con", data.takeaways.general_con, "Not enough games across roles yet.");
   renderTakeList("role_pro", data.takeaways.role_pro, "No role strengths to show yet.");
   renderTakeList("role_con", data.takeaways.role_con, "No role improvements to show yet.");
+  if (window.RiftMap) { window.RiftMap.setRole(data.role); }
 }
 
 function load(player, role) {

@@ -62,6 +62,27 @@
   .tag { font-size: 12px; color: #555; border: 1px solid #aaa; border-radius: 3px; padding: 0 5px; margin-left: 6px; }
   .rule { background: #fff6e5; border: 1px solid #d98300; padding: 8px 12px; margin-bottom: 10px; border-radius: 3px; }
   .empty { color: #777; }
+  .rift { display: grid; grid-template-columns: minmax(300px, 560px) 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 900px) { .rift { grid-template-columns: 1fr; } }
+  .rift-map canvas { display: block; width: 100%; border: 2px solid #111; border-radius: 4px; background: #0a0e13; }
+  .rift-controls { display: flex; gap: 10px; align-items: center; margin-top: 8px; font-size: 13px; }
+  .rift-time { margin-left: auto; font-variant-numeric: tabular-nums; color: #555; }
+  .rift-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px; font-size: 12px; color: #555; }
+  .rift-legend i { display: inline-block; vertical-align: middle; margin-right: 5px; }
+  .rift-legend .dot { width: 11px; height: 11px; border-radius: 50%; border: 1px solid #000; }
+  .rift-legend .dot.blue { background: #2c6fbb; }
+  .rift-legend .dot.red { background: #d63a32; }
+  .rift-legend .line { width: 18px; height: 0; border-top: 3px solid #d9a521; }
+  .rift-legend .line.grey { border-top: 2px dashed #888; }
+  .rift-item { border: 1px solid #ccc; border-left-width: 5px; border-radius: 3px; padding: 8px 12px; margin-bottom: 10px; cursor: pointer; }
+  .rift-item:hover { border-color: #888; }
+  .rift-item.active { border-color: #111; border-left-color: #d9a521; background: #fbf8ef; }
+  .rift-item.yours .rift-letter { background: #d9a521; color: #111; }
+  .rift-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .rift-letter { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: #2c6fbb; color: #fff; font-weight: 700; font-size: 13px; flex: none; }
+  .rift-title { font-weight: 700; }
+  .rift-you { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 8px; background: #dff3e4; color: #1a7f37; margin-left: auto; }
+  .rift-line { font-size: 13px; color: #444; }
   footer { margin-top: 40px; color: #555; font-size: 13px; border-top: 1px solid #ddd; padding-top: 10px; }
 </style>
 </head>
@@ -102,9 +123,36 @@
     <div class="col improve"><h3>Role improvements</h3><div id="role_con"></div></div>
   </div>
 
+  <h2>On the map</h2>
+  <div class="rift">
+    <div class="rift-map">
+      <canvas id="riftCanvas"></canvas>
+      <div class="rift-controls">
+        <button class="toggle" id="riftPlay">Pause</button>
+        <button class="toggle" id="riftRestart">Restart</button>
+        <label>Show
+          <select id="riftMode">
+            <option value="both">Both</option>
+            <option value="before">Current habit</option>
+            <option value="after">Suggested</option>
+          </select>
+        </label>
+        <span class="rift-time" id="riftTime"></span>
+      </div>
+      <div class="rift-legend">
+        <span><i class="dot blue"></i>Your team (T J M A S)</span>
+        <span><i class="dot red"></i>Enemy</span>
+        <span><i class="line gold"></i>Suggested</span>
+        <span><i class="line grey"></i>Current habit</span>
+      </div>
+    </div>
+    <div class="rift-list" id="riftList"></div>
+  </div>
+
   <footer id="foot"></footer>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script src="/static/riftmap.js"></script>
 <script src="/static/classifier.js"></script>
 </body>
 </html>

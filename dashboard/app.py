@@ -17,6 +17,7 @@ import json
 import os
 import sqlite3
 import sys
+import threading
 
 from flask import Flask, jsonify, render_template, request, send_from_directory
 
@@ -257,6 +258,17 @@ def index_page():
     return render_template("index.html")
 
 
+@app.route("/compare")
+def compare_page():
+    """Two tracked accounts side by side: the Stats page numbers and the Overview labels and Takeaways."""
+    return render_template("compare.html")
+
+
+# get_payload sets one global "current account" in classifier.data before it builds,
+# so two requests at once (the Compare page asks for two accounts) must not overlap.
+CLASSIFIER_LOCK = threading.Lock()
+
+
 @app.route("/api/classifier")
 def api_classifier():
     """Cards for one account and role (default: All roles) plus the takeaways. Cached by account and data build id."""
@@ -265,7 +277,8 @@ def api_classifier():
     if role != "ALL" and role not in classifier_definitions.ROLES:
         return jsonify({"error": "unknown role"}), 400
     try:
-        payload = classifier_run_all.get_payload(player)
+        with CLASSIFIER_LOCK:
+            payload = classifier_run_all.get_payload(player)
     except RuntimeError as problem:
         return jsonify({"error": str(problem)}), 500
     return jsonify({

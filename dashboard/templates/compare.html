@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coach of Legends - Compare</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; color: #111; background: #fff; font-size: 15px; line-height: 1.5; }
+  header { background: #fff; border-bottom: 1px solid #111; padding: 12px 24px; position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 20px; margin: 0 0 10px 0; }
+  header h1 a { font-size: 13px; font-weight: normal; margin-left: 12px; color: #111; }
+  header h1 a.here { font-weight: 700; text-decoration: none; }
+  .filters { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+  .filters label { display: flex; gap: 6px; align-items: center; }
+  select { padding: 5px 8px; border: 1px solid #111; border-radius: 3px; font: inherit; background: #fff; color: #111; max-width: 240px; }
+  input[type=text] { padding: 6px 8px; border: 1px solid #111; border-radius: 3px; font: inherit; }
+  button { padding: 5px 12px; border: 1px solid #111; background: #fff; border-radius: 3px; cursor: pointer; font: inherit; color: #111; }
+  button:hover { background: #111; color: #fff; }
+  main { padding: 8px 24px 60px 24px; max-width: 1300px; margin: 0 auto; }
+  h2 { font-size: 20px; margin: 36px 0 6px 0; }
+  h2 .count { font-size: 15px; font-weight: normal; color: #555; margin-left: 8px; }
+  h3 { font-size: 16px; margin: 18px 0 8px 0; }
+  .hint { color: #555; margin: 0 0 10px 0; font-size: 14px; }
+  .swatch { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+  .swatch.a { background: #111; }
+  .swatch.b { background: #2c6fbb; }
+  table { border-collapse: collapse; width: 100%; background: #fff; font-size: 14px; }
+  th, td { border-bottom: 1px solid #e3e3e3; padding: 6px 12px; text-align: left; }
+  th { border-bottom: 2px solid #111; white-space: nowrap; font-weight: 700; background: #fff; }
+  th.sortable { cursor: pointer; user-select: none; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.better { background: #dff3e4; font-weight: 700; }
+  td.muted, .muted { color: #888; }
+  td .desc { color: #777; font-size: 12px; font-weight: normal; }
+  .scroll { max-height: 600px; overflow: auto; border: 1px solid #111; }
+  .scroll th { position: sticky; top: 0; z-index: 1; }
+  .tag { font-size: 12px; color: #555; border: 1px solid #aaa; border-radius: 3px; padding: 0 5px; margin-left: 6px; font-weight: normal; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 800px) { .pair { grid-template-columns: 1fr; } }
+  .pair > div > h3 { margin-top: 0; padding-bottom: 4px; border-bottom: 3px solid #111; }
+  .pair > div.b > h3 { border-bottom-color: #2c6fbb; }
+  .lcard { border: 2px solid #111; border-radius: 4px; padding: 8px 12px; margin-bottom: 10px; }
+  .lcard.leaning { border: 2px dashed #888; }
+  .lcard.not_enough { border: 2px solid #ccc; color: #888; }
+  .lcard .chips { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+  .chip { border: 1px solid #111; border-radius: 3px; padding: 0 6px; font-weight: 700; letter-spacing: .03em; }
+  .badge { color: #555; }
+  .badge.confirmed { color: #1a7f37; font-weight: 700; }
+  .lcard .module { color: #555; font-size: 13px; }
+  .lcard .label { font-size: 16px; font-weight: 700; }
+  .lcard .headline { font-size: 14px; }
+  .lcard .stat { font-variant-numeric: tabular-nums; font-weight: 700; margin-top: 4px; }
+  .take { border: 1px solid #ccc; border-left-width: 5px; border-radius: 3px; padding: 6px 10px; margin-bottom: 8px; }
+  .take.pro { border-left-color: #1a7f37; }
+  .take.con { border-left-color: #d4531c; }
+  .take .t { font-weight: 700; }
+  .take .tbadge { font-size: 11px; font-weight: 600; margin-left: 6px; padding: 1px 6px; border-radius: 8px; background: #eee; color: #555; }
+  .take .d { font-size: 14px; }
+  .tkrow h3.pro { border-bottom: 3px solid #1a7f37; padding-bottom: 4px; }
+  .tkrow h3.con { border-bottom: 3px solid #d4531c; padding-bottom: 4px; }
+  .who { font-weight: 700; font-size: 13px; color: #555; margin: 0 0 6px 0; }
+  .rule { background: #fff6e5; border: 1px solid #d98300; padding: 6px 10px; margin-bottom: 8px; border-radius: 3px; font-size: 14px; }
+  .empty { color: #777; }
+  .warn { background: #fff6e5; border: 1px solid #d98300; padding: 8px 12px; border-radius: 3px; margin-top: 14px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Coach of Legends <a href="/">Overview</a> <a href="/games">Stats</a> <a href="/compare" class="here">Compare</a> <a href="/features">Variables</a></h1>
+  <div class="filters">
+    <label><span class="swatch a"></span>Player A <select id="f-a"></select></label>
+    <button id="swap" title="Swap A and B">&#8646;</button>
+    <label><span class="swatch b"></span>Player B <select id="f-b"></select></label>
+    <label>Role <select id="f-role">
+      <option value="">All roles</option>
+      <option value="TOP">Top</option>
+      <option value="JUNGLE">Jungle</option>
+      <option value="MIDDLE">Mid</option>
+      <option value="BOTTOM">ADC</option>
+      <option value="UTILITY">Support</option>
+    </select></label>
+    <label>Queue <select id="f-queue"></select></label>
+    <label>Patch <select id="f-patch"></select></label>
+    <label><input type="checkbox" id="f-remakes" checked> Exclude remakes</label>
+  </div>
+</header>
+
+<main>
+  <div id="same" class="warn" style="display:none">Player A and Player B are the same account. Pick a different account for one of them.</div>
+
+  <h2>Overview <span class="count" id="kpi-count"></span></h2>
+  <p class="hint">The Stats page summary for both accounts with the same filters. The better value in each row is highlighted.</p>
+  <table id="kpi-table"></table>
+
+  <h2>Quick stats <span class="count" id="quick-count"></span></h2>
+  <p class="hint">Role-aware stats from the Stats page. Pick a role above to see that role's stats. The small text shows the average in wins and in losses.</p>
+  <table id="quick-table"></table>
+
+  <h2>Labels <span class="count" id="labels-role"></span></h2>
+  <p class="hint">The label cards from each account's Overview page, for the role picked above. Queue, patch and remake filters do not apply to the Overview.</p>
+  <div class="pair">
+    <div class="a"><h3 id="labels-a-title">Player A</h3><div id="labels-a"><span class="empty">Loading...</span></div></div>
+    <div class="b"><h3 id="labels-b-title">Player B</h3><div id="labels-b"><span class="empty">Loading...</span></div></div>
+  </div>
+
+  <h2>Takeaways</h2>
+  <p class="hint">Each account's Takeaways from its Overview page, side by side.</p>
+  <div id="takeaways"></div>
+
+  <h2>All stats <span class="count" id="stats-count"></span></h2>
+  <p class="hint">Every stat from the Stats page for both accounts. Click a column to sort. No highlighting here, because for many raw stats higher is not clearly better.</p>
+  <p><input type="text" id="stat-search" placeholder="Search stats" size="30"></p>
+  <div class="scroll"><table id="stats-table"></table></div>
+</main>
+
+<script>
+// ---------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------
+function el(id) { return document.getElementById(id); }
+
+function esc(value) {
+  if (value === null || value === undefined) { return ""; }
+  return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function getJson(url) {
+  return fetch(url).then(function (r) { return r.json(); });
+}
+
+// number formatting like the Stats page: fewer decimals for big numbers
+function fmt(value) {
+  if (value === null || value === undefined) { return "—"; }
+  if (typeof value !== "number") { return esc(value); }
+  var a = Math.abs(value);
+  var digits = 3;
+  if (Number.isInteger(value)) { digits = 0; }
+  else if (a >= 100) { digits = 0; }
+  else if (a >= 10) { digits = 1; }
+  else if (a >= 1) { digits = 2; }
+  return value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+// kind: pct (0..1 share), int, n0 / n1 / n2 / n3 (decimals), sgn0 / sgn1 / sgn2 (signed)
+function fmtKind(kind, v) {
+  if (v === null || v === undefined) { return "—"; }
+  if (kind === "pct") { return (v * 100).toFixed(0) + "%"; }
+  if (kind === "int") { return String(Math.round(v)); }
+  var d = parseInt(kind.slice(-1), 10);
+  if (isNaN(d)) { d = 2; }
+  var text = Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+  if (v < 0) { text = "-" + text; }
+  else if (kind.slice(0, 3) === "sgn" && v > 0) { text = "+" + text; }
+  return text;
+}
+
+// A minus B, always signed. Shares show as percentage points.
+function fmtDiff(kind, a, b) {
+  if (a === null || a === undefined || b === null || b === undefined) { return "—"; }
+  var d = a - b;
+  var text;
+  if (kind === "pct") {
+    text = Math.abs(d * 100).toFixed(1) + " pp";
+  } else if (kind === "int") {
+    text = String(Math.abs(Math.round(d)));
+  } else {
+    var digits = parseInt(kind.slice(-1), 10);
+    if (isNaN(digits)) { digits = 2; }
+    text = Math.abs(d).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  }
+  if (d > 0) { return "+" + text; }
+  if (d < 0) { return "-" + text; }
+  return text;
+}
+
+// which side is better: "a", "b" or "" (tie, missing, or no direction)
+function betterSide(direction, a, b) {
+  if (!direction) { return ""; }
+  if (a === null || a === undefined || b === null || b === undefined) { return ""; }
+  if (a === b) { return ""; }
+  if (direction === "high") { return a > b ? "a" : "b"; }
+  return a < b ? "a" : "b";
+}
+
+// ---------------------------------------------------------------
+// State and filters
+// ---------------------------------------------------------------
+var accounts = [];          // [{value, label, games}] from /api/filters
+var statsGen = 0;           // ignores Stats-page responses from older filter choices
+var overviewGen = 0;        // same for the Overview payloads
+
+function accountLabel(folder) {
+  for (var i = 0; i < accounts.length; i++) {
+    if (accounts[i].value === folder) { return accounts[i].label; }
+  }
+  return folder;
+}
+
+function filterString(me) {
+  var params = [];
+  params.push("me=" + encodeURIComponent(me));
+  params.push("role=" + encodeURIComponent(el("f-role").value));
+  params.push("queue=" + encodeURIComponent(el("f-queue").value));
+  params.push("patch=" + encodeURIComponent(el("f-patch").value));
+  params.push("exclude_remakes=" + (el("f-remakes").checked ? "1" : "0"));
+  return params.join("&");
+}
+
+function readUrl() {
+  var params = new URLSearchParams(window.location.search);
+  return { a: params.get("a") || "", b: params.get("b") || "", role: params.get("role") || "" };
+}
+
+function writeUrl() {
+  var params = new URLSearchParams();
+  params.set("a", el("f-a").value);
+  params.set("b", el("f-b").value);
+  if (el("f-role").value !== "") { params.set("role", el("f-role").value); }
+  history.replaceState(null, "", "/compare?" + params.toString());
+}
+
+// queue and patch lists: the union of both accounts' lists, games added up
+function mergeOptions(listA, listB) {
+  var order = [];
+  var games = {};
+  var labels = {};
+  var lists = [listA, listB];
+  for (var l = 0; l < lists.length; l++) {
+    for (var i = 0; i < lists[l].length; i++) {
+      var item = lists[l][i];
+      var key = String(item.value);
+      if (games[key] === undefined) {
+        order.push(key);
+        games[key] = 0;
+        labels[key] = item.label;
+      }
+      games[key] = games[key] + item.games;
+    }
+  }
+  var out = [];
+  for (var j = 0; j < order.length; j++) {
+    out.push({ value: order[j], label: labels[order[j]], games: games[order[j]] });
+  }
+  return out;
+}
+
+function fillSelect(select, firstLabel, items) {
+  var keep = select.value;
+  var html = '<option value="">' + firstLabel + "</option>";
+  var found = false;
+  for (var i = 0; i < items.length; i++) {
+    if (String(items[i].value) === keep) { found = true; }
+    html += '<option value="' + esc(items[i].value) + '">' + esc(items[i].label) + " (" + items[i].games + ")</option>";
+  }
+  select.innerHTML = html;
+  select.value = found ? keep : "";
+}
+
+function loadFilterLists() {
+  var a = el("f-a").value;
+  var b = el("f-b").value;
+  return Promise.all([
+    getJson("/api/filters?me=" + encodeURIComponent(a)),
+    getJson("/api/filters?me=" + encodeURIComponent(b))
+  ]).then(function (results) {
+    fillSelect(el("f-queue"), "All", mergeOptions(results[0].queues, results[1].queues));
+    var patches = mergeOptions(results[0].patches, results[1].patches);
+    patches.sort(function (x, y) { return String(y.value).localeCompare(String(x.value), "en", { numeric: true }); });
+    fillSelect(el("f-patch"), "All", patches);
+  });
+}
+
+function fillAccounts(pickA, pickB) {
+  var html = "";
+  for (var i = 0; i < accounts.length; i++) {
+    html += '<option value="' + esc(accounts[i].value) + '">' + esc(accounts[i].label) + " (" + accounts[i].games + ")</option>";
+  }
+  el("f-a").innerHTML = html;
+  el("f-b").innerHTML = html;
+  var values = [];
+  for (var j = 0; j < accounts.length; j++) { values.push(accounts[j].value); }
+  var a = values.indexOf(pickA) >= 0 ? pickA : (values.length > 0 ? values[0] : "");
+  var b = pickB;
+  if (values.indexOf(b) < 0 || b === a) {
+    b = "";
+    for (var k = 0; k < values.length; k++) {
+      if (values[k] !== a) { b = values[k]; break; }
+    }
+  }
+  el("f-a").value = a;
+  el("f-b").value = b;
+}
+
+// ---------------------------------------------------------------
+// Overview (KPI) table
+// ---------------------------------------------------------------
+var KPI_ROWS = [
+  // key, label, kind, better direction, description
+  ["games", "Games", "int", "", ""],
+  ["win_rate", "Win rate", "pct", "high", ""],
+  ["kda", "KDA", "n2", "high", "(kills + assists) / deaths, all games combined"],
+  ["avg_kills", "Kills / game", "n2", "high", ""],
+  ["avg_deaths", "Deaths / game", "n2", "low", "lower is better"],
+  ["avg_assists", "Assists / game", "n2", "high", ""],
+  ["kill_participation", "Kill participation", "pct", "high", "(kills + assists) / team kills"],
+  ["cs_per_min", "CS / min", "n2", "high", ""],
+  ["cs_at_10", "CS at 10:00", "n1", "high", ""],
+  ["gold_per_min", "Gold / min", "n0", "high", ""],
+  ["damage_per_min", "Damage / min", "n0", "high", "damage to champions"],
+  ["vision_per_min", "Vision / min", "n2", "high", ""]
+];
+
+function headCells(nameA, nameB, extra) {
+  return '<th></th><th class="num"><span class="swatch a"></span>' + esc(nameA) + '</th><th class="num"><span class="swatch b"></span>' +
+         esc(nameB) + '</th><th class="num">A &minus; B</th>' + (extra || "");
+}
+
+function compareRow(label, desc, kind, direction, a, b, subA, subB) {
+  var side = betterSide(direction, a, b);
+  var html = "<tr><td>" + esc(label) + (desc ? '<div class="desc">' + esc(desc) + "</div>" : "") + "</td>";
+  html += '<td class="num' + (side === "a" ? " better" : "") + '">' + fmtKind(kind, a) + (subA ? '<div class="desc">' + subA + "</div>" : "") + "</td>";
+  html += '<td class="num' + (side === "b" ? " better" : "") + '">' + fmtKind(kind, b) + (subB ? '<div class="desc">' + subB + "</div>" : "") + "</td>";
+  html += '<td class="num">' + fmtDiff(kind, a, b) + "</td></tr>";
+  return html;
+}
+
+function renderKpis(ka, kb) {
+  var nameA = accountLabel(el("f-a").value);
+  var nameB = accountLabel(el("f-b").value);
+  var html = "<thead><tr>" + headCells(nameA, nameB) + "</tr></thead><tbody>";
+  for (var i = 0; i < KPI_ROWS.length; i++) {
+    var r = KPI_ROWS[i];
+    html += compareRow(r[1], r[4], r[2], r[3], ka[r[0]], kb[r[0]]);
+  }
+  html += "</tbody>";
+  el("kpi-table").innerHTML = html;
+  el("kpi-count").textContent = ka.games + " vs " + kb.games + " games";
+}
+
+// ---------------------------------------------------------------
+// Quick stats table
+// ---------------------------------------------------------------
+var LOWER_IS_BETTER = ["early_deaths_14", "gank_deaths_14", "late_deaths", "deaths_enemy_side"];
+
+function winLossText(card) {
+  if (card === null || (card.in_wins === null && card.in_losses === null)) { return ""; }
+  return "wins " + fmtKind(card.kind, card.in_wins) + " / losses " + fmtKind(card.kind, card.in_losses);
+}
+
+function renderQuick(qa, qb) {
+  var table = el("quick-table");
+  if (!qa.available || !qb.available) {
+    table.innerHTML = "<tbody><tr><td class='muted'>Quick stats need data/features.db (run build_features.py on the PC).</td></tr></tbody>";
+    el("quick-count").textContent = "";
+    return;
+  }
+  var nameA = accountLabel(el("f-a").value);
+  var nameB = accountLabel(el("f-b").value);
+  el("quick-count").textContent = qa.role_label + " · " + qa.games + " vs " + qb.games + " games";
+  var html = "<thead><tr>" + headCells(nameA, nameB) + "</tr></thead><tbody>";
+
+  // duel win rate: only shown with 15+ duels, like the Stats page
+  var duelA = qa.duels >= 15 ? qa.duel_win_rate : null;
+  var duelB = qb.duels >= 15 ? qb.duel_win_rate : null;
+  var duelSubA = qa.duel_wins + " of " + qa.duels + (qa.duels >= 15 ? " · expected " + fmtKind("pct", qa.duel_expected_rate) : " (need 15)");
+  var duelSubB = qb.duel_wins + " of " + qb.duels + (qb.duels >= 15 ? " · expected " + fmtKind("pct", qb.duel_expected_rate) : " (need 15)");
+  html += compareRow("Duel win rate", "1v1 kills, no assists or tower", "pct", "high", duelA, duelB, duelSubA, duelSubB);
+  html += compareRow("Win rate when ahead at 14", "led your lane in gold at 14:00", "pct", "high",
+                     qa.lead.ahead.win_rate, qb.lead.ahead.win_rate, qa.lead.ahead.games + " games", qb.lead.ahead.games + " games");
+  html += compareRow("Win rate when behind at 14", "even or trailing your lane at 14:00", "pct", "high",
+                     qa.lead.behind.win_rate, qb.lead.behind.win_rate, qa.lead.behind.games + " games", qb.lead.behind.games + " games");
+
+  // both accounts use the same role, so the card lists match; match by key anyway
+  var byKeyB = {};
+  for (var j = 0; j < qb.cards.length; j++) { byKeyB[qb.cards[j].key] = qb.cards[j]; }
+  for (var i = 0; i < qa.cards.length; i++) {
+    var ca = qa.cards[i];
+    var cb = byKeyB[ca.key] || null;
+    var direction = LOWER_IS_BETTER.indexOf(ca.key) >= 0 ? "low" : "high";
+    html += compareRow(ca.label, ca.tip, ca.kind, direction, ca.avg, cb ? cb.avg : null, winLossText(ca), winLossText(cb));
+  }
+  html += "</tbody>";
+  table.innerHTML = html;
+}
+
+// ---------------------------------------------------------------
+// Labels and Takeaways (Overview page)
+// ---------------------------------------------------------------
+var ROLE_CHIP = { ALL: "ALL", TOP: "TOP", JUNGLE: "JG", MIDDLE: "MID", BOTTOM: "ADC", UTILITY: "SUP" };
+var BADGE_TEXT = { confirmed: "Confirmed", leaning: "Leaning", not_enough: "Not enough data" };
+var MODULE_NAME = { duels: "Duels", profile: "Where you sit", lead_conversion: "Lead conversion",
+  death_cost: "Death cost", session_tilt: "Session tilt", champ_pool: "Champion pool",
+  spikes: "Power spikes", objectives: "Objective setup", fights: "Fight plus-minus" };
+var PLAIN_STATS = ["Games", "Fights", "Avg death cost", "Top-3 share", "Hit first", "Present", "Win % after a loss"];
+
+function labelCards(data) {
+  if (data.error) { return '<div class="empty">' + esc(data.error) + "</div>"; }
+  if (data.cards.length === 0) { return '<div class="empty">No labels for this role yet.</div>'; }
+  var html = '<p class="who">' + data.header.games + " games analyzed</p>";
+  for (var i = 0; i < data.cards.length; i++) {
+    var c = data.cards[i];
+    var stat = c.key_stat;
+    var sign = (typeof stat.value === "number" && stat.value > 0 && PLAIN_STATS.indexOf(stat.name) < 0) ? "+" : "";
+    html += '<div class="lcard ' + esc(c.confidence) + '"><div class="chips"><span class="chip">' + esc(ROLE_CHIP[c.role] || c.role) +
+            '</span><span class="badge ' + esc(c.confidence) + '">' + esc(BADGE_TEXT[c.confidence] || c.confidence) + "</span></div>" +
+            '<div class="module">' + esc(MODULE_NAME[c.module] || c.module) + "</div>" +
+            '<div class="label">' + esc(c.label) + "</div>" +
+            '<div class="headline">' + esc(c.headline) + "</div>" +
+            '<div class="stat">' + esc(sign + stat.value + (stat.unit ? " " + stat.unit : "") + " " + stat.name) + "</div></div>";
+  }
+  return html;
+}
+
+function takeList(list, cls, emptyText) {
+  if (!list || list.length === 0) { return '<div class="empty">' + esc(emptyText) + "</div>"; }
+  var html = "";
+  for (var i = 0; i < list.length; i++) {
+    var t = list[i];
+    var badge = "";
+    if (t.badge && t.badge !== "Your weakest area") { badge = '<span class="tbadge">' + esc(t.badge) + "</span>"; }
+    html += '<div class="take ' + cls + '"><div class="t">' + esc(t.title) + '<span class="tag">' + esc(t.role_label) + "</span>" + badge +
+            '</div><div class="d">' + esc(t.description) + "</div></div>";
+  }
+  return html;
+}
+
+var TAKE_SECTIONS = [
+  ["general_pro", "General strengths", "pro", "Not enough games across roles yet."],
+  ["general_con", "General improvements", "con", "Not enough games across roles yet."],
+  ["role_pro", "Role strengths", "pro", "No role strengths to show yet."],
+  ["role_con", "Role improvements", "con", "No role improvements to show yet."]
+];
+
+function renderOverview(da, db) {
+  var nameA = accountLabel(el("f-a").value);
+  var nameB = accountLabel(el("f-b").value);
+  el("labels-a-title").innerHTML = '<span class="swatch a"></span>' + esc(nameA);
+  el("labels-b-title").innerHTML = '<span class="swatch b"></span>' + esc(nameB);
+  el("labels-a").innerHTML = labelCards(da);
+  el("labels-b").innerHTML = labelCards(db);
+
+  var html = "";
+  if (!da.error && !db.error) {
+    if (da.takeaways.session_rule || db.takeaways.session_rule) {
+      html += '<div class="pair"><div>' + (da.takeaways.session_rule ? '<div class="rule">' + esc(da.takeaways.session_rule) + "</div>" : "") +
+              "</div><div>" + (db.takeaways.session_rule ? '<div class="rule">' + esc(db.takeaways.session_rule) + "</div>" : "") + "</div></div>";
+    }
+    for (var s = 0; s < TAKE_SECTIONS.length; s++) {
+      var sec = TAKE_SECTIONS[s];
+      html += '<div class="tkrow"><h3 class="' + sec[2] + '">' + esc(sec[1]) + '</h3><div class="pair">' +
+              '<div><p class="who"><span class="swatch a"></span>' + esc(nameA) + "</p>" + takeList(da.takeaways[sec[0]], sec[2], sec[3]) + "</div>" +
+              '<div><p class="who"><span class="swatch b"></span>' + esc(nameB) + "</p>" + takeList(db.takeaways[sec[0]], sec[2], sec[3]) + "</div>" +
+              "</div></div>";
+    }
+  } else {
+    html = '<div class="empty">Could not load the Overview for one of the accounts.</div>';
+  }
+  el("takeaways").innerHTML = html;
+}
+
+// ---------------------------------------------------------------
+// All stats table
+// ---------------------------------------------------------------
+var statsRows = [];
+var statsSort = { key: null, dir: 1 };
+
+function mergeStats(sa, sb) {
+  var byB = {};
+  for (var j = 0; j < sb.stats.length; j++) { byB[sb.stats[j].source + "|" + sb.stats[j].stat] = sb.stats[j]; }
+  var rows = [];
+  var seen = {};
+  for (var i = 0; i < sa.stats.length; i++) {
+    var a = sa.stats[i];
+    var key = a.source + "|" + a.stat;
+    var b = byB[key] || null;
+    seen[key] = true;
+    rows.push(statRow(a.stat, a.source, a, b));
+  }
+  for (var k = 0; k < sb.stats.length; k++) {
+    var key2 = sb.stats[k].source + "|" + sb.stats[k].stat;
+    if (!seen[key2]) { rows.push(statRow(sb.stats[k].stat, sb.stats[k].source, null, sb.stats[k])); }
+  }
+  return rows;
+}
+
+function statRow(name, source, a, b) {
+  var avgA = a ? a.avg_all : null;
+  var avgB = b ? b.avg_all : null;
+  var diff = null;
+  if (avgA !== null && avgB !== null) { diff = avgA - avgB; }
+  return {
+    stat: name, source: source,
+    a: avgA, b: avgB, diff: diff,
+    a_wl: a ? a.difference : null, b_wl: b ? b.difference : null,
+    n_a: a ? a.n : 0, n_b: b ? b.n : 0
+  };
+}
+
+function renderStats() {
+  var search = el("stat-search").value.toLowerCase();
+  var rows = [];
+  for (var i = 0; i < statsRows.length; i++) {
+    if (search === "" || statsRows[i].stat.toLowerCase().indexOf(search) !== -1) { rows.push(statsRows[i]); }
+  }
+  if (statsSort.key) {
+    var key = statsSort.key;
+    var dir = statsSort.dir;
+    rows.sort(function (x, y) {
+      var p = x[key];
+      var q = y[key];
+      if (p === null || p === undefined) { return 1; }
+      if (q === null || q === undefined) { return -1; }
+      if (p < q) { return -1 * dir; }
+      if (p > q) { return 1 * dir; }
+      return 0;
+    });
+  }
+  var nameA = accountLabel(el("f-a").value);
+  var nameB = accountLabel(el("f-b").value);
+  var columns = [
+    ["stat", "Stat", false],
+    ["a", nameA, true],
+    ["b", nameB, true],
+    ["diff", "A − B", true],
+    ["a_wl", "A: win − loss", true],
+    ["b_wl", "B: win − loss", true],
+    ["n_a", "n A", true],
+    ["n_b", "n B", true]
+  ];
+  var html = "<thead><tr>";
+  for (var c = 0; c < columns.length; c++) {
+    var arrow = "";
+    if (statsSort.key === columns[c][0]) { arrow = statsSort.dir === 1 ? " ▲" : " ▼"; }
+    var swatch = "";
+    if (columns[c][0] === "a") { swatch = '<span class="swatch a"></span>'; }
+    if (columns[c][0] === "b") { swatch = '<span class="swatch b"></span>'; }
+    html += '<th class="sortable' + (columns[c][2] ? " num" : "") + '" data-key="' + columns[c][0] + '">' + swatch + esc(columns[c][1]) + arrow + "</th>";
+  }
+  html += "</tr></thead><tbody>";
+  for (var r = 0; r < rows.length; r++) {
+    var s = rows[r];
+    var diffText = "—";
+    if (s.diff !== null) { diffText = (s.diff > 0 ? "+" : "") + fmt(s.diff); }
+    html += "<tr><td>" + esc(s.stat) + (s.source === "derived" ? '<span class="tag">derived</span>' : "") +
+            (s.source === "challenge" ? '<span class="tag">challenge</span>' : "") + "</td>" +
+            '<td class="num">' + fmt(s.a) + '</td><td class="num">' + fmt(s.b) + '</td><td class="num">' + diffText +
+            '</td><td class="num muted">' + fmt(s.a_wl) + '</td><td class="num muted">' + fmt(s.b_wl) +
+            '</td><td class="num muted">' + s.n_a + '</td><td class="num muted">' + s.n_b + "</td></tr>";
+  }
+  html += "</tbody>";
+  el("stats-table").innerHTML = html;
+  el("stats-count").textContent = rows.length + " stats";
+  var heads = el("stats-table").querySelectorAll("th");
+  for (var h = 0; h < heads.length; h++) {
+    heads[h].onclick = function () {
+      var k = this.getAttribute("data-key");
+      if (statsSort.key === k) { statsSort.dir = -statsSort.dir; } else { statsSort.key = k; statsSort.dir = (k === "stat") ? 1 : -1; }
+      renderStats();
+    };
+  }
+}
+
+// ---------------------------------------------------------------
+// Loading
+// ---------------------------------------------------------------
+function loading(id) {
+  el(id).innerHTML = "<tbody><tr><td class='muted'>Loading...</td></tr></tbody>";
+}
+
+function refreshStatsSide() {
+  statsGen = statsGen + 1;
+  var mine = statsGen;
+  var a = el("f-a").value;
+  var b = el("f-b").value;
+  loading("kpi-table");
+  loading("quick-table");
+  loading("stats-table");
+  Promise.all([getJson("/api/kpis?" + filterString(a)), getJson("/api/kpis?" + filterString(b))]).then(function (r) {
+    if (mine === statsGen) { renderKpis(r[0], r[1]); }
+  });
+  Promise.all([getJson("/api/quick?" + filterString(a)), getJson("/api/quick?" + filterString(b))]).then(function (r) {
+    if (mine === statsGen) { renderQuick(r[0], r[1]); }
+  });
+  Promise.all([getJson("/api/stats?" + filterString(a)), getJson("/api/stats?" + filterString(b))]).then(function (r) {
+    if (mine === statsGen) {
+      statsRows = mergeStats(r[0], r[1]);
+      renderStats();
+    }
+  });
+}
+
+function classifierUrl(player) {
+  var role = el("f-role").value || "ALL";
+  return "/api/classifier?role=" + encodeURIComponent(role) + "&player=" + encodeURIComponent(player);
+}
+
+function refreshOverviewSide() {
+  overviewGen = overviewGen + 1;
+  var mine = overviewGen;
+  var a = el("f-a").value;
+  var b = el("f-b").value;
+  el("labels-role").textContent = el("f-role").value ? el("f-role").options[el("f-role").selectedIndex].text : "All roles (general)";
+  el("labels-a").innerHTML = '<span class="empty">Loading...</span>';
+  el("labels-b").innerHTML = '<span class="empty">Loading...</span>';
+  el("takeaways").innerHTML = '<span class="empty">Loading...</span>';
+  // one after the other: building an uncached Overview payload is slow and works on one account at a time
+  getJson(classifierUrl(a)).then(function (da) {
+    return getJson(classifierUrl(b)).then(function (db) {
+      if (mine === overviewGen) { renderOverview(da, db); }
+    });
+  }).catch(function (e) {
+    if (mine === overviewGen) { el("takeaways").textContent = "Could not load: " + e; }
+  });
+}
+
+function refreshAll(includeOverview) {
+  writeUrl();
+  el("same").style.display = (el("f-a").value === el("f-b").value) ? "block" : "none";
+  refreshStatsSide();
+  if (includeOverview) { refreshOverviewSide(); }
+}
+
+function onAccountChange() {
+  loadFilterLists().then(function () { refreshAll(true); });
+}
+
+el("f-a").onchange = onAccountChange;
+el("f-b").onchange = onAccountChange;
+el("swap").onclick = function () {
+  var a = el("f-a").value;
+  el("f-a").value = el("f-b").value;
+  el("f-b").value = a;
+  refreshAll(true);
+};
+el("f-role").onchange = function () { refreshAll(true); };
+// queue, patch and remakes only change the Stats-page numbers, not the Overview
+el("f-queue").onchange = function () { refreshAll(false); };
+el("f-patch").onchange = function () { refreshAll(false); };
+el("f-remakes").onchange = function () { refreshAll(false); };
+el("stat-search").oninput = renderStats;
+
+var start = readUrl();
+el("f-role").value = start.role;
+if (el("f-role").value !== start.role) { el("f-role").value = ""; }
+getJson("/api/filters").then(function (data) {
+  accounts = data.accounts;
+  fillAccounts(start.a || data.me, start.b);
+  onAccountChange();
+});
+</script>
+</body>
+</html>
